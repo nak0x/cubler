@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[lib]
+# Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
+bench = false
+
 [dependencies]
 glam.workspace = true
 serde.workspace = true

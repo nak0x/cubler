@@ -8,6 +8,11 @@ rust-version.workspace = true
 [[bin]]
 name = "cubler-mcp"
 path = "src/main.rs"
+bench = false
+
+[lib]
+# Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
+bench = false
 
 [dependencies]
 cubler-engine.workspace = true

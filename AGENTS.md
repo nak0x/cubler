@@ -7,6 +7,8 @@ Read this first. It is short on purpose.
 - Build + test everything: `cargo test --workspace` (headless, no GPU, ~seconds)
 - Lint: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - Format: `cargo fmt --all`
+- Benchmarks: `cargo bench --workspace` (criterion; `crates/*/benches/`). Run the relevant
+  one before and after any change to meshing, raycasting, generation or physics.
 - Try it: `cargo run --release --example sandbox`
 - Drive it live: the `cubler` MCP server (`.mcp.json`) exposes the engine as tools.
 

@@ -63,34 +63,50 @@ pub fn mesh_chunk(world: &World, pos: ChunkPos) -> ChunkMesh {
     let origin = pos.origin();
     let reg = &world.registry;
     let size = CHUNK_SIZE;
-    let at = |p: IVec3| -> BlockId {
-        if p.cmpge(IVec3::ZERO).all() && p.cmplt(IVec3::splat(size)).all() {
-            chunk.get(p)
-        } else {
-            world.get_block(origin + p)
-        }
-    };
+    // Per-block-id opacity table: avoids registry lookups in the hot loop.
+    let opaque: Vec<bool> = reg.iter().map(|(_, d)| d.opaque).collect();
+    let is_opaque = |b: BlockId| opaque.get(b.0 as usize).copied().unwrap_or(false);
     let mut mask = vec![BlockId::AIR; (size * size) as usize];
+    let blocks = chunk.as_slice();
+    // Index strides per axis for the `x + z*S + y*S*S` layout (see `Chunk::index`).
+    let s_us = size as usize;
+    let stride = [1usize, s_us * s_us, s_us];
     for d in 0..3usize {
         let (u, v) = ((d + 1) % 3, (d + 2) % 3);
         for sign in [1i32, -1] {
             let mut normal = IVec3::ZERO;
             normal[d] = sign;
+            let next_chunk = world.chunk(ChunkPos(pos.0 + normal));
             for slice in 0..size {
-                // 1. Build the visibility mask for this slice.
-                for j in 0..size {
-                    for i in 0..size {
-                        let mut p = IVec3::ZERO;
-                        p[d] = slice;
-                        p[u] = i;
-                        p[v] = j;
-                        let b = chunk.get(p);
-                        mask[(i + j * size) as usize] = if face_visible(reg, b, at(p + normal)) {
-                            b
+                // Neighbours of this slice lie in the next chunk only on the boundary slice.
+                let border = (sign > 0 && slice == size - 1) || (sign < 0 && slice == 0);
+                // 1. Build the visibility mask for this slice (raw indices: hot loop).
+                let mut any = false;
+                for j in 0..size as usize {
+                    for i in 0..size as usize {
+                        let idx = slice as usize * stride[d] + i * stride[u] + j * stride[v];
+                        let b = blocks[idx];
+                        let cell = &mut mask[i + j * size as usize];
+                        if b.is_air() {
+                            *cell = BlockId::AIR;
+                            continue;
+                        }
+                        let n = if !border {
+                            blocks[(idx as isize + sign as isize * stride[d] as isize) as usize]
                         } else {
-                            BlockId::AIR
+                            // Wrap to the opposite face of the neighbouring chunk.
+                            next_chunk.map_or(BlockId::AIR, |c| {
+                                let wrapped = (size as usize - 1 - slice as usize) * stride[d];
+                                c.as_slice()[idx - slice as usize * stride[d] + wrapped]
+                            })
                         };
+                        let visible = !(is_opaque(n) || (n == b && !is_opaque(b)));
+                        *cell = if visible { b } else { BlockId::AIR };
+                        any |= visible;
                     }
+                }
+                if !any {
+                    continue;
                 }
                 // 2. Greedily merge equal faces into rectangles.
                 for j in 0..size {
@@ -200,28 +216,10 @@ pub fn mesh_chunk_culled(world: &World, pos: ChunkPos) -> ChunkMesh {
                     } else {
                         world.get_block(wpos + normal)
                     };
-                    let ndef = reg.get(neighbour);
-                    // Hide the face if the neighbour is opaque, or is the same translucent block (e.g. water).
-                    if ndef.opaque || (neighbour == block && !def.opaque) {
+                    if !face_visible(reg, block, neighbour) {
                         continue;
                     }
-                    let base = mesh.positions.len() as u32;
-                    for c in corners {
-                        let p = wpos + IVec3::from_array(c);
-                        mesh.positions.push(p.as_vec3().to_array());
-                        mesh.normals
-                            .push([normal.x as i8, normal.y as i8, normal.z as i8, 0]);
-                        mesh.colors.push(def.color);
-                        mesh.emission.push(def.emission);
-                    }
-                    mesh.indices.extend_from_slice(&[
-                        base,
-                        base + 1,
-                        base + 2,
-                        base,
-                        base + 2,
-                        base + 3,
-                    ]);
+                    push_quad(&mut mesh, wpos, corners.map(IVec3::from_array), normal, def);
                 }
             }
         }

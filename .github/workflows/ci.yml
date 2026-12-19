@@ -24,3 +24,20 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features
       - run: cargo test --workspace --all-features
+
+  bench:
+    # Short benchmark run on every push; results are kept as an artifact so regressions
+    # can be compared between commits (criterion's HTML report is in target/criterion).
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo bench --workspace -- --warm-up-time 1 --measurement-time 3 | tee bench.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ github.sha }}
+          path: |
+            bench.txt
+            target/criterion

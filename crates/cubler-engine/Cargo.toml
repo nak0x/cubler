@@ -11,6 +11,10 @@ physx = ["cubler-physics/physx"]
 rtx = ["cubler-render/rtx"]
 dlss = ["cubler-render/dlss"]
 
+[lib]
+# Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
+bench = false
+
 [dependencies]
 cubler-core.workspace = true
 cubler-voxel.workspace = true

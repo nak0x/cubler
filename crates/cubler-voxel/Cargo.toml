@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[lib]
+# Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
+bench = false
+
 [dependencies]
 cubler-core.workspace = true
 glam.workspace = true
@@ -14,3 +18,10 @@ serde.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "voxel"
+harness = false
