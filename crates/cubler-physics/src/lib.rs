@@ -53,6 +53,10 @@ pub struct BodyDesc {
     pub mass: f32,
     #[serde(default)]
     pub velocity: Vec3,
+    /// Highest ledge the body climbs automatically while grounded (characters: ~1.05 to
+    /// climb a full voxel). 0 disables step-up.
+    #[serde(default)]
+    pub step_height: f32,
 }
 
 fn default_mass() -> f32 {
@@ -67,6 +71,7 @@ impl BodyDesc {
             kind: BodyKind::Dynamic,
             mass: 1.0,
             velocity: Vec3::ZERO,
+            step_height: 0.0,
         }
     }
 }
@@ -78,7 +83,7 @@ pub struct BodyState {
     pub velocity: Vec3,
     pub half_extents: Vec3,
     pub kind: BodyKind,
-    /// True if the body rested on a solid voxel during the last step.
+    /// True if the body rested on a solid voxel or another body during the last step.
     pub on_ground: bool,
 }
 
@@ -92,14 +97,22 @@ pub enum PhysicsBackendKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PhysicsSettings {
     pub gravity: Vec3,
+    /// Coulomb-style friction coefficient between grounded bodies and the surface below.
+    /// Horizontal speed drops by `friction * |gravity| * dt` per tick while grounded.
+    pub friction: f32,
+    /// Body-vs-body collisions (broadphase grid + overlap resolution).
+    pub body_collisions: bool,
 }
 
 impl Default for PhysicsSettings {
     fn default() -> Self {
         Self {
             gravity: Vec3::new(0.0, -9.81, 0.0),
+            friction: 0.6,
+            body_collisions: true,
         }
     }
 }

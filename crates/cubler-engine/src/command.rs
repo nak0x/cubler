@@ -56,6 +56,9 @@ pub enum Command {
         mass: f32,
         #[serde(default)]
         velocity: Vec3,
+        /// Auto-climb ledges up to this height (1.05 climbs one voxel). 0 = off.
+        #[serde(default)]
+        step_height: f32,
     },
     RemoveBody {
         body: BodyHandle,

@@ -262,6 +262,7 @@ impl Engine {
                 kind,
                 mass,
                 velocity,
+                step_height,
             } => {
                 if half_extents.min_element() <= 0.0 {
                     return Err(Error::InvalidArgument(
@@ -274,6 +275,7 @@ impl Engine {
                     kind,
                     mass,
                     velocity,
+                    step_height,
                 });
                 json!({ "body": h })
             }

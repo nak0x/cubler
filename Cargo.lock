@@ -48,6 +48,7 @@ dependencies = [
  "cubler-core",
  "cubler-voxel",
  "glam",
+ "rustc-hash",
  "serde",
 ]
 

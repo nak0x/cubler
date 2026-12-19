@@ -119,7 +119,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "spawn_body",
-        description: "Spawn a physics box. kind: dynamic (gravity), kinematic (velocity only) or static.",
+        description: "Spawn a physics box. kind: dynamic (gravity, friction, collides with voxels and other bodies), kinematic (velocity only) or static.",
         schema: || {
             obj(
                 json!({
@@ -128,6 +128,7 @@ pub const TOOLS: &[Tool] = &[
                     "kind": { "type": "string", "enum": ["dynamic", "kinematic", "static"] },
                     "mass": { "type": "number", "exclusiveMinimum": 0 },
                     "velocity": vec3("Initial velocity"),
+                    "step_height": { "type": "number", "minimum": 0, "description": "Auto-climb ledges up to this height; 1.05 climbs one voxel (characters)" },
                 }),
                 &["position"],
             )

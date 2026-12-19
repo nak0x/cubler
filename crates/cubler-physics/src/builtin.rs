@@ -1,9 +1,10 @@
 //! Built-in physics: axis-separated swept AABBs against the voxel grid.
 //!
-//! What it does: gravity, voxel collision with sliding, ground detection.
-//! What it does not do (yet): body-vs-body collision, rotation, friction models.
-//! Those are exactly what a PhysX backend brings; this solver is the fast, deterministic
-//! baseline for characters and simple props.
+//! What it does: gravity, voxel collision with sliding, ground detection, ground friction,
+//! automatic step-up for characters, and body-vs-body box collisions (uniform-grid
+//! broadphase, mass-weighted positional correction, inelastic contact impulses).
+//! What it does not do: rotation, joints, restitution. Those are what a PhysX backend
+//! brings; this solver is the fast, deterministic baseline for characters and props.
 
 use crate::{BodyDesc, BodyHandle, BodyKind, BodyState, PhysicsBackend, PhysicsSettings};
 use cubler_core::{
@@ -22,6 +23,7 @@ struct Slot {
 struct Body {
     state: BodyState,
     inv_mass: f32,
+    step_height: f32,
 }
 
 #[derive(Debug, Default)]
@@ -70,6 +72,7 @@ impl PhysicsBackend for BuiltinPhysics {
             } else {
                 0.0
             },
+            step_height: desc.step_height.max(0.0),
         };
         if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
@@ -139,31 +142,184 @@ impl PhysicsBackend for BuiltinPhysics {
 
     fn step(&mut self, world: &World, dt: f32) {
         let gravity = self.settings.gravity;
+        let friction_decel = self.settings.friction * gravity.length() * dt;
         for body in self.slots.iter_mut().filter_map(|s| s.body.as_mut()) {
-            let st = &mut body.state;
-            if st.kind == BodyKind::Static {
-                continue;
+            integrate(world, body, gravity, friction_decel, dt);
+        }
+        if self.settings.body_collisions {
+            self.resolve_body_contacts(world);
+        }
+    }
+}
+
+fn integrate(world: &World, body: &mut Body, gravity: Vec3, friction_decel: f32, dt: f32) {
+    let step_height = body.step_height;
+    let st = &mut body.state;
+    if st.kind == BodyKind::Static {
+        return;
+    }
+    if st.kind == BodyKind::Dynamic {
+        if st.on_ground && friction_decel > 0.0 {
+            let horizontal = Vec3::new(st.velocity.x, 0.0, st.velocity.z);
+            let speed = horizontal.length();
+            if speed > 0.0 {
+                let reduced = (speed - friction_decel).max(0.0);
+                let h = horizontal * (reduced / speed);
+                st.velocity.x = h.x;
+                st.velocity.z = h.z;
             }
-            if st.kind == BodyKind::Dynamic {
-                st.velocity += gravity * dt;
+        }
+        st.velocity += gravity * dt;
+    }
+    let was_grounded = st.on_ground;
+    let delta = st.velocity * dt;
+    // Sub-step so no single axis move exceeds half a voxel (prevents tunnelling).
+    let steps = (delta.abs().max_element() / 0.5).ceil().max(1.0) as u32;
+    let sub = delta / steps as f32;
+    st.on_ground = false;
+    for _ in 0..steps {
+        for axis in [1, 0, 2] {
+            let mut moved = move_axis(world, st.position, st.half_extents, axis, sub[axis]);
+            if moved != sub[axis]
+                && axis != 1
+                && step_height > 0.0
+                && (was_grounded || st.on_ground)
+                && let Some(p) = try_step_up(
+                    world,
+                    st.position,
+                    st.half_extents,
+                    axis,
+                    sub[axis],
+                    step_height,
+                )
+            {
+                st.position = p;
+                moved = sub[axis];
+            } else if moved != sub[axis] {
+                if axis == 1 && sub[axis] < 0.0 {
+                    st.on_ground = true;
+                }
+                st.velocity[axis] = 0.0;
             }
-            let delta = st.velocity * dt;
-            // Sub-step so no single axis move exceeds half a voxel (prevents tunnelling).
-            let steps = (delta.abs().max_element() / 0.5).ceil().max(1.0) as u32;
-            let sub = delta / steps as f32;
-            st.on_ground = false;
-            for _ in 0..steps {
-                for axis in [1, 0, 2] {
-                    let moved = move_axis(world, st.position, st.half_extents, axis, sub[axis]);
-                    if moved != sub[axis] {
-                        if axis == 1 && sub[axis] < 0.0 {
-                            st.on_ground = true;
-                        }
-                        st.velocity[axis] = 0.0;
+            st.position[axis] += moved;
+        }
+    }
+}
+
+/// Lift the box by up to `step_height`, move horizontally, then settle back down.
+/// Returns the new position (excluding the horizontal move, which the caller applies)
+/// if the raised path is clear.
+fn try_step_up(
+    world: &World,
+    pos: Vec3,
+    half: Vec3,
+    axis: usize,
+    amount: f32,
+    step_height: f32,
+) -> Option<Vec3> {
+    let up = move_axis(world, pos, half, 1, step_height);
+    if up < step_height * 0.99 {
+        return None;
+    }
+    let raised = pos + Vec3::Y * up;
+    if move_axis(world, raised, half, axis, amount) != amount {
+        return None;
+    }
+    let mut after = raised;
+    after[axis] += amount;
+    let down = move_axis(world, after, half, 1, -up);
+    let mut settled = raised;
+    settled.y += down;
+    Some(settled)
+}
+
+impl BuiltinPhysics {
+    /// Separates overlapping bodies. Uniform grid broadphase with 2 m cells; pairs are
+    /// processed in sorted order so the result is deterministic.
+    fn resolve_body_contacts(&mut self, world: &World) {
+        const CELL: f32 = 2.0;
+        let live: Vec<usize> = (0..self.slots.len())
+            .filter(|&i| self.slots[i].body.is_some())
+            .collect();
+        if live.len() < 2 {
+            return;
+        }
+        let mut grid: rustc_hash::FxHashMap<IVec3, Vec<usize>> = Default::default();
+        for &i in &live {
+            let s = &self.slots[i].body.as_ref().expect("live").state;
+            let aabb = Aabb::from_center_half_extents(s.position, s.half_extents);
+            let (lo, hi) = (
+                (aabb.min / CELL).floor().as_ivec3(),
+                (aabb.max / CELL).floor().as_ivec3(),
+            );
+            for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    for x in lo.x..=hi.x {
+                        grid.entry(IVec3::new(x, y, z)).or_default().push(i);
                     }
-                    st.position[axis] += moved;
                 }
             }
+        }
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for cell in grid.values() {
+            for (k, &a) in cell.iter().enumerate() {
+                for &b in &cell[k + 1..] {
+                    pairs.push((a.min(b), a.max(b)));
+                }
+            }
+        }
+        pairs.sort_unstable();
+        pairs.dedup();
+        for (a, b) in pairs {
+            let (left, right) = self.slots.split_at_mut(b);
+            let (Some(ba), Some(bb)) = (left[a].body.as_mut(), right[0].body.as_mut()) else {
+                continue;
+            };
+            resolve_pair(world, ba, bb);
+        }
+    }
+}
+
+fn resolve_pair(world: &World, a: &mut Body, b: &mut Body) {
+    let total_inv = a.inv_mass + b.inv_mass;
+    if total_inv == 0.0 {
+        return;
+    }
+    let d = b.state.position - a.state.position;
+    let overlap = a.state.half_extents + b.state.half_extents - d.abs();
+    if overlap.min_element() <= 0.0 {
+        return;
+    }
+    // Minimum translation axis.
+    let axis = if overlap.x < overlap.y && overlap.x < overlap.z {
+        0
+    } else if overlap.y < overlap.z {
+        1
+    } else {
+        2
+    };
+    let dir = if d[axis] >= 0.0 { 1.0 } else { -1.0 };
+    let push = overlap[axis] + SKIN;
+    // Positional correction, routed through the voxel sweep so bodies never enter walls.
+    let move_a = -dir * push * a.inv_mass / total_inv;
+    let move_b = dir * push * b.inv_mass / total_inv;
+    a.state.position[axis] +=
+        move_axis(world, a.state.position, a.state.half_extents, axis, move_a);
+    b.state.position[axis] +=
+        move_axis(world, b.state.position, b.state.half_extents, axis, move_b);
+    // Inelastic impulse: cancel the approaching relative velocity along the axis.
+    let rel = b.state.velocity[axis] - a.state.velocity[axis];
+    if rel * dir < 0.0 {
+        let j = rel / total_inv;
+        a.state.velocity[axis] += j * a.inv_mass;
+        b.state.velocity[axis] -= j * b.inv_mass;
+    }
+    if axis == 1 {
+        // The upper body is supported by the lower one.
+        if dir > 0.0 {
+            b.state.on_ground = true
+        } else {
+            a.state.on_ground = true
         }
     }
 }
@@ -242,6 +398,89 @@ mod tests {
         let h = p.add_body(d);
         p.step(&world, 1.0 / 60.0);
         assert!(p.body(h).unwrap().position.y > -0.01);
+    }
+
+    #[test]
+    fn stacked_boxes_rest_on_each_other() {
+        let world = floor_world();
+        let mut p = BuiltinPhysics::new(PhysicsSettings::default());
+        let low = p.add_body(BodyDesc::dynamic_box(
+            Vec3::new(0.5, 1.0, 0.5),
+            Vec3::splat(0.5),
+        ));
+        let high = p.add_body(BodyDesc::dynamic_box(
+            Vec3::new(0.6, 4.0, 0.4),
+            Vec3::splat(0.5),
+        ));
+        for _ in 0..300 {
+            p.step(&world, 1.0 / 60.0);
+        }
+        let (l, h) = (p.body(low).unwrap(), p.body(high).unwrap());
+        assert!((l.position.y - 0.5).abs() < 0.02, "{l:?}");
+        assert!((h.position.y - 1.5).abs() < 0.05, "{h:?}");
+        assert!(h.on_ground);
+    }
+
+    #[test]
+    fn friction_stops_sliding_box() {
+        let world = floor_world();
+        let mut p = BuiltinPhysics::new(PhysicsSettings::default());
+        let mut d = BodyDesc::dynamic_box(Vec3::new(-6.0, 0.4, 0.5), Vec3::splat(0.4));
+        d.velocity = Vec3::new(3.0, 0.0, 0.0);
+        let h = p.add_body(d);
+        for _ in 0..120 {
+            p.step(&world, 1.0 / 60.0);
+        }
+        let s = p.body(h).unwrap();
+        assert!(s.velocity.x.abs() < 1e-4, "{s:?}");
+        // v^2 / (2 * mu * g) = 9 / (2 * 0.6 * 9.81) ~= 0.76 m
+        assert!((s.position.x + 6.0 - 0.76).abs() < 0.15, "{s:?}");
+    }
+
+    #[test]
+    fn character_steps_up_one_voxel_ledge() {
+        let mut world = floor_world();
+        let stone = world.registry.id("stone").unwrap();
+        world.fill(IVec3::new(2, 0, -8), IVec3::new(8, 0, 8), stone);
+        let mut p = BuiltinPhysics::new(PhysicsSettings {
+            friction: 0.0,
+            ..Default::default()
+        });
+        let mut d = BodyDesc::dynamic_box(Vec3::new(0.0, 0.9, 0.5), Vec3::new(0.3, 0.9, 0.3));
+        d.step_height = 1.05;
+        let h = p.add_body(d);
+        for _ in 0..120 {
+            p.set_velocity(h, Vec3::new(3.0, p.body(h).unwrap().velocity.y, 0.0))
+                .unwrap();
+            p.step(&world, 1.0 / 60.0);
+        }
+        let s = p.body(h).unwrap();
+        assert!(
+            s.position.x > 3.0,
+            "should have climbed onto the ledge: {s:?}"
+        );
+        assert!((s.position.y - 1.9).abs() < 0.05, "{s:?}");
+    }
+
+    #[test]
+    fn without_step_height_ledge_blocks() {
+        let mut world = floor_world();
+        let stone = world.registry.id("stone").unwrap();
+        world.fill(IVec3::new(2, 0, -8), IVec3::new(8, 0, 8), stone);
+        let mut p = BuiltinPhysics::new(PhysicsSettings {
+            friction: 0.0,
+            ..Default::default()
+        });
+        let h = p.add_body(BodyDesc::dynamic_box(
+            Vec3::new(0.0, 0.9, 0.5),
+            Vec3::new(0.3, 0.9, 0.3),
+        ));
+        for _ in 0..120 {
+            p.set_velocity(h, Vec3::new(3.0, p.body(h).unwrap().velocity.y, 0.0))
+                .unwrap();
+            p.step(&world, 1.0 / 60.0);
+        }
+        assert!(p.body(h).unwrap().position.x < 1.71);
     }
 
     #[test]
