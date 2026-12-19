@@ -23,7 +23,6 @@ use cubler_core::{Error, Result};
 use cubler_voxel::{ChunkMesh, ChunkPos};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
-use wgpu::util::DeviceExt;
 
 pub use wgpu;
 
@@ -137,6 +136,7 @@ impl std::fmt::Debug for GpuRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GpuRenderer")
             .field("adapter", &self.adapter_info.name)
+            .field("backend", &self.adapter_info.backend)
             .field("ray_query", &self.ray_query)
             .field("chunks", &self.chunks.len())
             .finish_non_exhaustive()
@@ -381,6 +381,50 @@ fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
     )
 }
 
+/// Chooses an adapter. Order of preference: matches `CUBLER_BACKEND` (vulkan, dx12, metal,
+/// gl) if set; can present to the surface; discrete GPU; Vulkan (the backend RT and the
+/// planned DLSS integration are developed and tested on); supports ray queries.
+async fn pick_adapter(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'static>>,
+) -> Result<wgpu::Adapter> {
+    let wanted = std::env::var("CUBLER_BACKEND")
+        .ok()
+        .map(|b| b.to_lowercase());
+    let mut adapters = instance.enumerate_adapters(wgpu::Backends::all()).await;
+    adapters.retain(|a| surface.is_none_or(|s| a.is_surface_supported(s)));
+    if let Some(w) = &wanted {
+        adapters.retain(|a| format!("{:?}", a.get_info().backend).to_lowercase() == *w);
+    }
+    let score = |a: &wgpu::Adapter| {
+        let info = a.get_info();
+        let mut s = 0;
+        s += match info.device_type {
+            wgpu::DeviceType::DiscreteGpu => 100,
+            wgpu::DeviceType::IntegratedGpu => 50,
+            wgpu::DeviceType::VirtualGpu => 20,
+            wgpu::DeviceType::Cpu => 10,
+            wgpu::DeviceType::Other => 0,
+        };
+        if info.backend == wgpu::Backend::Vulkan {
+            s += 10;
+        }
+        if a.features()
+            .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+        {
+            s += 5;
+        }
+        s
+    };
+    adapters.sort_by_key(|a| std::cmp::Reverse(score(a)));
+    adapters.into_iter().next().ok_or_else(|| {
+        Error::BackendUnavailable(match wanted {
+            Some(w) => format!("no GPU adapter for CUBLER_BACKEND={w}"),
+            None => "no GPU adapter found".into(),
+        })
+    })
+}
+
 impl GpuRenderer {
     /// Offscreen renderer on the best available adapter.
     pub fn new_headless(settings: RenderSettings) -> Result<Self> {
@@ -401,15 +445,7 @@ impl GpuRenderer {
                     .map_err(|e| Error::BackendUnavailable(format!("create surface: {e}")))?,
             ),
         };
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                force_fallback_adapter: false,
-                compatible_surface: surface.as_ref(),
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|e| Error::BackendUnavailable(format!("no GPU adapter: {e}")))?;
+        let adapter = pick_adapter(&instance, surface.as_ref()).await?;
         let adapter_info = adapter.get_info();
         let want_rt = cfg!(feature = "rtx")
             && adapter
@@ -441,6 +477,11 @@ impl GpuRenderer {
             })
             .await
             .map_err(|e| Error::BackendUnavailable(format!("request device: {e}")))?;
+        // Report validation errors instead of wgpu's default panic; critical paths also
+        // use error scopes and recover (see `upload_chunk`).
+        device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| {
+            eprintln!("cubler gpu error: {e}")
+        }));
 
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
@@ -831,25 +872,28 @@ impl RenderBackend for GpuRenderer {
             })
             .collect();
         let rt = self.ray_query;
-        let extra = if rt {
-            wgpu::BufferUsages::BLAS_INPUT
-        } else {
-            wgpu::BufferUsages::empty()
+        let (vbuf, ibuf) = match self.create_chunk_buffers(&vertices, &mesh.indices, rt) {
+            Ok(b) => b,
+            Err(e) if rt => {
+                // Ray-tracing inputs were rejected: keep rendering, just without RT.
+                eprintln!(
+                    "cubler: disabling hardware ray tracing, BLAS input buffer rejected: {e}"
+                );
+                self.disable_ray_tracing();
+                match self.create_chunk_buffers(&vertices, &mesh.indices, false) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        eprintln!("cubler: chunk {pos:?} upload failed: {e}");
+                        return;
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("cubler: chunk {pos:?} upload failed: {e}");
+                return;
+            }
         };
-        let vbuf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("chunk vertices"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX | extra,
-            });
-        let ibuf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("chunk indices"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX | extra,
-            });
+        let rt = self.ray_query;
         let mut chunk = GpuChunk {
             vertices: vbuf,
             indices: ibuf,
@@ -1116,6 +1160,60 @@ impl GpuRenderer {
         Ok((size, out))
     }
 
+    /// Creates and fills a chunk's vertex and index buffers inside an error scope, so a
+    /// rejected buffer becomes an `Err` instead of a panic.
+    fn create_chunk_buffers(
+        &self,
+        vertices: &[Vertex],
+        indices: &[u32],
+        rt: bool,
+    ) -> std::result::Result<(wgpu::Buffer, wgpu::Buffer), wgpu::Error> {
+        let extra = if rt {
+            wgpu::BufferUsages::BLAS_INPUT
+        } else {
+            wgpu::BufferUsages::empty()
+        };
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let make = |label, bytes: &[u8], usage| {
+            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes.len() as u64,
+                usage: usage | extra | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.queue.write_buffer(&buf, 0, bytes);
+            buf
+        };
+        let v = make(
+            "chunk vertices",
+            bytemuck::cast_slice(vertices),
+            wgpu::BufferUsages::VERTEX,
+        );
+        let i = make(
+            "chunk indices",
+            bytemuck::cast_slice(indices),
+            wgpu::BufferUsages::INDEX,
+        );
+        match pollster::block_on(scope.pop()) {
+            Some(e) => Err(e),
+            None => Ok((v, i)),
+        }
+    }
+
+    /// Falls back to raster-only rendering (after a ray-tracing resource was rejected).
+    fn disable_ray_tracing(&mut self) {
+        self.ray_query = false;
+        self.scene_rt_pipeline = None;
+        self.tlas = None;
+        self.pending_blas.clear();
+        for c in self.chunks.values_mut() {
+            c.blas = None;
+        }
+        if self.settings.path != RenderPath::Raster {
+            self.settings.path = RenderPath::Raster;
+        }
+    }
+
     /// Whether ray queries (hardware RT) are active on this device.
     pub fn ray_tracing(&self) -> bool {
         self.ray_query
@@ -1208,6 +1306,20 @@ mod tests {
             bottom[1] > bottom[2] && bottom[1] > bottom[0],
             "grass: {bottom:?}"
         );
+    }
+
+    #[test]
+    fn falls_back_to_raster_when_ray_tracing_is_disabled() {
+        let Some(mut r) = renderer(settings(64, 36)) else {
+            return;
+        };
+        let w = scene();
+        draw(&mut r, &w, 1);
+        r.disable_ray_tracing();
+        assert!(!r.caps().hardware_ray_tracing);
+        let img = draw(&mut r, &w, 1);
+        let bottom = px(&img, 5, 34);
+        assert!(bottom[1] > bottom[2], "still renders: {bottom:?}");
     }
 
     #[test]
