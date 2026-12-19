@@ -1,0 +1,15 @@
+{
+  "name": "build and inspect",
+  "description": "Generate terrain, build a pillar, raycast onto it, and check bad input is rejected.",
+  "steps": [
+    { "cmd": "generate", "terrain": "flat", "radius": 16 },
+    { "cmd": "fill", "min": [0, 1, 0], "max": [0, 5, 0], "block": "stone", "expect": { "voxels": 5 } },
+    {
+      "cmd": "raycast", "origin": [0.5, 20, 0.5], "direction": [0, -1, 0],
+      "expect": { "hit": true, "voxel": [0, 5, 0], "normal": [0, 1, 0], "block": "stone" }
+    },
+    { "cmd": "region", "min": [0, 0, 0], "max": [0, 2, 0], "expect": { "palette": ["grass", "stone"], "data": [0, 1, 1] } },
+    { "cmd": "set_block", "pos": [0, 0, 0], "block": "lava", "expect_error": "not found" },
+    { "cmd": "render_frame", "expect": { "triangles": { "$gt": 0 } } }
+  ]
+}

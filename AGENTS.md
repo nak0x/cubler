@@ -35,7 +35,14 @@ Never make a lower crate depend on a higher one (`core <- voxel <- physics/rende
 3. Add a row to `TOOLS` in `crates/cubler-mcp/src/tools.rs` with the same `name` as the
    command's snake_case tag, a JSON schema, and an `example`. The test
    `every_command_tool_is_executable_with_example_args` will run your example.
-4. Add a unit test next to the logic.
+4. Add a unit test next to the logic, and/or a scenario (below).
+
+## Scenarios (tests without Rust)
+
+`scenarios/*.json` are command scripts with expected results; `cargo test` runs them all
+(`crates/cubler-engine/tests/scenarios.rs`). Format and matchers are documented in
+`crates/cubler-engine/src/scenario.rs`. Through MCP, try one with the `run_scenario` tool
+first, then save it as a file. Prefer a scenario when reproducing a gameplay bug.
 
 ## Conventions
 

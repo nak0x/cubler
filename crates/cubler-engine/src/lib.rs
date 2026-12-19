@@ -13,6 +13,7 @@
 mod command;
 mod engine;
 pub mod entities;
+pub mod scenario;
 
 pub use command::{Command, TerrainKind};
 pub use engine::{Engine, EngineConfig};

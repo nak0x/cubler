@@ -358,6 +358,27 @@ pub const TOOLS: &[Tool] = &[
         read_only: false,
     },
     Tool {
+        name: "run_scenario",
+        description: "Run a test scenario on a fresh engine (the live world is untouched): a list of command steps, each optionally with `expect` (subset match; matchers {\"$approx\": x, \"tol\": t}, {\"$gt\": x}, {\"$lt\": x}, {\"$any\": true}), `expect_error`, and `save_as` (later strings like \"$name.field\" refer to saved results). Save passing scenarios to scenarios/*.json so `cargo test` runs them.",
+        schema: || {
+            obj(
+                json!({
+                    "name": { "type": "string" },
+                    "description": { "type": "string" },
+                    "steps": { "type": "array", "items": { "type": "object", "required": ["cmd"] } },
+                }),
+                &["name", "steps"],
+            )
+        },
+        example: || {
+            json!({ "name": "example", "steps": [
+            { "cmd": "set_block", "pos": [0, 0, 0], "block": "stone" },
+            { "cmd": "get_block", "pos": [0, 0, 0], "expect": { "block": "stone" } },
+        ] })
+        },
+        read_only: true,
+    },
+    Tool {
         name: "run_commands",
         description: "Run several commands in order in one call. Each item is a command object with a 'cmd' field naming any other tool, plus that tool's arguments. Stops at the first error.",
         schema: || {

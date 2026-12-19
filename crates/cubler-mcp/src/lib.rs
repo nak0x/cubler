@@ -11,6 +11,7 @@
 
 pub mod tools;
 
+use cubler_engine::scenario::Scenario;
 use cubler_engine::{Command, Engine};
 use serde_json::{Map, Value, json};
 
@@ -97,6 +98,13 @@ impl McpServer {
     }
 
     fn run_tool(&mut self, name: &str, args: Map<String, Value>) -> Result<Value, String> {
+        if name == "run_scenario" {
+            let scenario: Scenario = serde_json::from_value(Value::Object(args))
+                .map_err(|e| format!("invalid scenario: {e}"))?;
+            // Scenarios run on a fresh engine so they are reproducible and leave the live one alone.
+            let report = cubler_engine::scenario::run(&mut Engine::headless(), &scenario);
+            return serde_json::to_value(report).map_err(|e| e.to_string());
+        }
         if name == "run_commands" {
             let cmds = args
                 .get("commands")

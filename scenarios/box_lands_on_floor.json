@@ -1,0 +1,14 @@
+{
+  "name": "box lands on floor",
+  "description": "A dynamic box dropped from 5 m comes to rest on a stone floor.",
+  "steps": [
+    { "cmd": "fill", "min": [-4, 0, -4], "max": [4, 0, 4], "block": "stone" },
+    { "cmd": "spawn_body", "position": [0.5, 5, 0.5], "save_as": "box" },
+    { "cmd": "step", "ticks": 120 },
+    {
+      "cmd": "get_body",
+      "body": "$box.body",
+      "expect": { "state": { "on_ground": true, "position": [0.5, { "$approx": 1.5, "tol": 0.01 }, 0.5] } }
+    }
+  ]
+}

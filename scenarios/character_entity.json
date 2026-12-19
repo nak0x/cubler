@@ -1,0 +1,26 @@
+{
+  "name": "character entity climbs a ledge",
+  "description": "An entity with a character body (ground friction slows it, so it is pushed every 10 ticks) walks into a one-voxel ledge and steps up onto it.",
+  "steps": [
+    { "cmd": "generate", "terrain": "flat", "radius": 16 },
+    { "cmd": "fill", "min": [3, 1, -4], "max": [8, 1, 4], "block": "stone" },
+    {
+      "cmd": "spawn_entity", "name": "player", "position": [0.5, 2, 0.5], "tags": ["player"], "data": { "hp": 20 },
+      "body": { "position": [0, 0, 0], "half_extents": [0.3, 0.9, 0.3], "step_height": 1.05 },
+      "save_as": "player"
+    },
+    { "cmd": "step", "ticks": 30 },
+    { "cmd": "set_velocity", "body": "$player.body", "velocity": [6, 0, 0] },
+    { "cmd": "step", "ticks": 10 },
+    { "cmd": "set_velocity", "body": "$player.body", "velocity": [6, 0, 0] },
+    { "cmd": "step", "ticks": 10 },
+    { "cmd": "set_velocity", "body": "$player.body", "velocity": [6, 0, 0] },
+    { "cmd": "step", "ticks": 10 },
+    { "cmd": "set_velocity", "body": "$player.body", "velocity": [6, 0, 0] },
+    { "cmd": "step", "ticks": 10 },
+    {
+      "cmd": "get_entity", "id": "$player.id",
+      "expect": { "name": "player", "data": { "hp": 20 }, "position": [{ "$gt": 3.3 }, { "$approx": 2.9, "tol": 0.05 }, { "$any": true }] }
+    }
+  ]
+}
