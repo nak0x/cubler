@@ -19,6 +19,6 @@ pub mod world;
 
 pub use block::{BlockDef, BlockId, BlockRegistry};
 pub use chunk::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos};
-pub use mesh::{ChunkMesh, mesh_chunk};
+pub use mesh::{ChunkMesh, mesh_chunk, mesh_chunk_culled};
 pub use raycast::{RayHit, raycast};
 pub use world::World;

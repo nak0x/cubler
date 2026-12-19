@@ -379,8 +379,8 @@ mod tests {
         .unwrap();
         let stats = e.execute(Command::RenderFrame).unwrap();
         assert_eq!(stats["chunks_drawn"], 1);
-        // 4x4 slab: top + bottom (16 faces each) + 16 side faces = 48 quads = 96 tris.
-        assert_eq!(stats["triangles"], 96);
+        // 4x4 slab: the greedy mesher merges it into 6 quads = 12 triangles.
+        assert_eq!(stats["triangles"], 12);
     }
 
     #[test]
