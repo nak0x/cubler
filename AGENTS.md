@@ -5,6 +5,9 @@ Read this first. It is short on purpose.
 ## Commands
 
 - Build + test everything: `cargo test --workspace` (headless, no GPU, ~seconds)
+- With GPU/RT/PhysX: `cargo test --workspace --all-features`. GPU tests skip when no
+  adapter exists; on Linux `apt install mesa-vulkan-drivers` gives a software Vulkan
+  (lavapipe) that even supports ray queries. PhysX builds C++ (~1 min the first time).
 - Lint: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - Format: `cargo fmt --all`
 - Benchmarks: `cargo bench --workspace` (criterion; `crates/*/benches/`). Run the relevant
@@ -21,7 +24,9 @@ CI runs exactly fmt, clippy (with `-D warnings`) and tests. Run them before fini
 | add a block type                       | `crates/cubler-voxel/src/block.rs` (`BlockRegistry::default`) |
 | change chunk storage / meshing         | `crates/cubler-voxel/src/{chunk,mesh}.rs`               |
 | change collision / add a solver        | `crates/cubler-physics/src/` (implement `PhysicsBackend`) |
-| add a renderer / GPU feature           | `crates/cubler-render/src/` (implement `RenderBackend`) |
+| change GPU rendering / shaders         | `crates/cubler-render/src/gpu/` (`shaders/*.wgsl`; `//RT:` lines are ray-traced only) |
+| add a renderer                         | `crates/cubler-render/src/` (implement `RenderBackend`) |
+| PhysX mapping                          | `crates/cubler-physics/src/physx.rs`                    |
 | expose a new engine operation          | see "Adding a command" below                            |
 | shared math / geometry type            | `crates/cubler-core`                                    |
 
@@ -58,3 +63,4 @@ first, then save it as a file. Prefer a scenario when reproducing a gameplay bug
 - Keep dependencies few. Add new ones to `[workspace.dependencies]` only.
 - `unsafe` is allowed only inside GPU/PhysX FFI modules, each block with a `// SAFETY:` comment.
 - Coordinates: Y up, right-handed, 1 unit = 1 voxel = 1 metre. Reverse-Z infinite projection.
+- To check a visual change, `set_camera` + `screenshot` through MCP and look at the image.
