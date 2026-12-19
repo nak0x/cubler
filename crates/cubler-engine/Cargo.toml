@@ -17,6 +17,7 @@ cubler-voxel.workspace = true
 cubler-physics.workspace = true
 cubler-render.workspace = true
 glam.workspace = true
+hecs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -12,6 +12,7 @@
 
 mod command;
 mod engine;
+pub mod entities;
 
 pub use command::{Command, TerrainKind};
 pub use engine::{Engine, EngineConfig};

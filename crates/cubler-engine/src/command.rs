@@ -107,6 +107,28 @@ pub enum Command {
     },
     /// Render one frame and return its stats.
     RenderFrame,
+    /// Create a gameplay entity (optionally with a physics body, tags and JSON data).
+    SpawnEntity(crate::entities::EntitySpec),
+    DespawnEntity {
+        id: u64,
+    },
+    GetEntity {
+        id: u64,
+    },
+    /// Change an entity: teleport, merge data keys (null deletes), replace tags.
+    UpdateEntity {
+        id: u64,
+        #[serde(default)]
+        position: Option<Vec3>,
+        #[serde(default)]
+        data: Option<serde_json::Map<String, serde_json::Value>>,
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+    },
+    ListEntities {
+        #[serde(default)]
+        tag: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

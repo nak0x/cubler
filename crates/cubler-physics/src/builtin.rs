@@ -116,6 +116,11 @@ impl PhysicsBackend for BuiltinPhysics {
         Ok(())
     }
 
+    fn set_position(&mut self, h: BodyHandle, position: Vec3) -> Result<()> {
+        self.get_mut(h)?.state.position = position;
+        Ok(())
+    }
+
     fn apply_impulse(&mut self, h: BodyHandle, impulse: Vec3) -> Result<()> {
         let b = self.get_mut(h)?;
         b.state.velocity += impulse * b.inv_mass;

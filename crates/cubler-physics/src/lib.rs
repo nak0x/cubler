@@ -123,6 +123,8 @@ pub trait PhysicsBackend: Send {
     fn remove_body(&mut self, handle: BodyHandle) -> bool;
     fn body(&self, handle: BodyHandle) -> Option<BodyState>;
     fn set_velocity(&mut self, handle: BodyHandle, velocity: Vec3) -> Result<()>;
+    /// Teleports a body (no sweep, velocity kept).
+    fn set_position(&mut self, handle: BodyHandle, position: Vec3) -> Result<()>;
     fn apply_impulse(&mut self, handle: BodyHandle, impulse: Vec3) -> Result<()>;
     /// All live bodies, sorted by handle index (deterministic order).
     fn bodies(&self) -> Vec<(BodyHandle, BodyState)>;

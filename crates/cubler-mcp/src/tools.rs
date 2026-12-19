@@ -243,6 +243,63 @@ pub const TOOLS: &[Tool] = &[
         read_only: false,
     },
     Tool {
+        name: "spawn_entity",
+        description: "Create a gameplay entity. Optional: name, physics body (box), tags, and free-form JSON data (e.g. {\"hp\": 10}). Returns the entity with its id.",
+        schema: || {
+            obj(
+                json!({
+                    "name": { "type": "string" },
+                    "position": vec3("World position"),
+                    "body": { "type": "object", "description": "Physics body; same fields as spawn_body (position is taken from the entity)",
+                              "properties": { "position": vec3("ignored"), "half_extents": vec3("Half size"), "kind": { "type": "string", "enum": ["dynamic", "kinematic", "static"] }, "mass": { "type": "number" }, "step_height": { "type": "number" } },
+                              "required": ["position", "half_extents"] },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "data": { "type": "object" },
+                }),
+                &["position"],
+            )
+        },
+        example: || {
+            json!({ "name": "player", "position": [0.5, 40.0, 0.5], "tags": ["player"], "data": { "hp": 20 },
+                            "body": { "position": [0, 0, 0], "half_extents": [0.3, 0.9, 0.3], "step_height": 1.05 } })
+        },
+        read_only: false,
+    },
+    Tool {
+        name: "get_entity",
+        description: "Get an entity: name, position, tags, data and physics body state.",
+        schema: || obj(json!({ "id": { "type": "integer" } }), &["id"]),
+        example: || json!({ "id": 1u64 << 32 }),
+        read_only: true,
+    },
+    Tool {
+        name: "update_entity",
+        description: "Change an entity: teleport (position), merge data keys (a null value deletes the key), replace tags.",
+        schema: || {
+            obj(
+                json!({ "id": { "type": "integer" }, "position": vec3("New position"), "data": { "type": "object" },
+                               "tags": { "type": "array", "items": { "type": "string" } } }),
+                &["id"],
+            )
+        },
+        example: || json!({ "id": 1u64 << 32, "data": { "hp": 15 } }),
+        read_only: false,
+    },
+    Tool {
+        name: "list_entities",
+        description: "List entities, optionally only those with a tag.",
+        schema: || obj(json!({ "tag": { "type": "string" } }), &[]),
+        example: || json!({ "tag": "player" }),
+        read_only: true,
+    },
+    Tool {
+        name: "despawn_entity",
+        description: "Delete an entity and its physics body.",
+        schema: || obj(json!({ "id": { "type": "integer" } }), &["id"]),
+        example: || json!({ "id": 1u64 << 32 }),
+        read_only: false,
+    },
+    Tool {
         name: "run_commands",
         description: "Run several commands in order in one call. Each item is a command object with a 'cmd' field naming any other tool, plus that tool's arguments. Stops at the first error.",
         schema: || {

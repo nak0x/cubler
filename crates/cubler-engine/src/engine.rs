@@ -42,6 +42,7 @@ pub struct Engine {
     pub physics: Box<dyn PhysicsBackend>,
     pub renderer: Box<dyn RenderBackend>,
     pub camera: Camera,
+    pub entities: crate::entities::Entities,
     config: EngineConfig,
     clock: FixedTimestep,
     tick: u64,
@@ -71,6 +72,7 @@ impl Engine {
             physics,
             renderer,
             camera: Camera::default(),
+            entities: Default::default(),
             clock: FixedTimestep::new(config.tick_hz),
             config,
             tick: 0,
@@ -103,6 +105,7 @@ impl Engine {
         for _ in 0..ticks {
             self.flush_world_changes();
             self.physics.step(&self.world, dt);
+            self.entities.sync_from_physics(self.physics.as_ref());
             self.tick += 1;
         }
     }
@@ -182,6 +185,7 @@ impl Engine {
                 "render_backend": self.renderer.caps().backend,
                 "chunks": self.world.chunk_count(),
                 "bodies": self.physics.bodies().len(),
+                "entities": self.entities.len(),
                 "chunk_size": cubler_voxel::CHUNK_SIZE,
             }),
             Command::ListBlocks => json!(
@@ -357,6 +361,26 @@ impl Engine {
                 json!({ "settings": s, "render_resolution": render_res })
             }
             Command::RenderFrame => json!(self.render_frame()?),
+            Command::SpawnEntity(spec) => {
+                let id = self.entities.spawn(spec, self.physics.as_mut());
+                self.entities.describe(id, self.physics.as_ref())?
+            }
+            Command::DespawnEntity { id } => {
+                self.entities.despawn(id, self.physics.as_mut())?;
+                json!({ "despawned": id })
+            }
+            Command::GetEntity { id } => self.entities.describe(id, self.physics.as_ref())?,
+            Command::UpdateEntity {
+                id,
+                position,
+                data,
+                tags,
+            } => self
+                .entities
+                .update(id, position, data, tags, self.physics.as_mut())?,
+            Command::ListEntities { tag } => {
+                json!(self.entities.list(tag.as_deref(), self.physics.as_ref()))
+            }
         })
     }
 
@@ -400,6 +424,39 @@ mod tests {
             .execute_json(json!({"cmd": "get_body", "body": body}))
             .unwrap();
         assert_eq!(s["state"]["on_ground"], true);
+    }
+
+    #[test]
+    fn entity_with_body_follows_physics_and_keeps_data() {
+        let mut e = Engine::headless();
+        e.execute_json(json!({"cmd": "generate", "terrain": "flat", "radius": 8}))
+            .unwrap();
+        let ent = e
+            .execute_json(
+                json!({"cmd": "spawn_entity", "name": "crate", "position": [0.5, 6.0, 0.5],
+                "body": {"position": [0, 0, 0], "half_extents": [0.5, 0.5, 0.5]},
+                "tags": ["loot"], "data": {"hp": 10}}),
+            )
+            .unwrap();
+        let id = ent["id"].as_u64().unwrap();
+        e.execute_json(json!({"cmd": "step", "ticks": 180}))
+            .unwrap();
+        let got = e
+            .execute_json(json!({"cmd": "get_entity", "id": id}))
+            .unwrap();
+        assert!(
+            (got["position"][1].as_f64().unwrap() - 1.5).abs() < 0.05,
+            "{got}"
+        );
+        e.execute_json(json!({"cmd": "update_entity", "id": id, "data": {"hp": 7, "open": true}}))
+            .unwrap();
+        let listed = e
+            .execute_json(json!({"cmd": "list_entities", "tag": "loot"}))
+            .unwrap();
+        assert_eq!(listed[0]["data"], json!({"hp": 7, "open": true}));
+        e.execute_json(json!({"cmd": "despawn_entity", "id": id}))
+            .unwrap();
+        assert_eq!(e.execute(Command::ListBodies).unwrap(), json!([]));
     }
 
     #[test]
