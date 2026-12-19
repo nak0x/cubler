@@ -2,12 +2,14 @@
 //!
 //! The engine renders only through the [`RenderBackend`] trait. This crate defines that
 //! contract and ships a [`null::NullRenderer`] (headless: used by tests, CI and the MCP
-//! server). GPU backends plug in behind cargo features:
+//! server) and a CPU [`software`] ray caster (screenshots). GPU backends sit behind cargo
+//! features:
 //!
-//! | feature | module      | what it adds                                                     |
-//! |---------|-------------|------------------------------------------------------------------|
-//! | `rtx`   | [`rtx`]     | Vulkan RT: one BLAS per chunk mesh, TLAS per frame, path tracing |
-//! | `dlss`  | [`dlss`]    | DLSS SR / Ray Reconstruction / Frame Gen through NVIDIA Streamline|
+//! | feature | module   | what it adds                                                         |
+//! |---------|----------|----------------------------------------------------------------------|
+//! | `gpu`   | `gpu`    | wgpu renderer (Vulkan/DX12/Metal), window or headless, built-in TAAU  |
+//! | `rtx`   | `rtx`    | hardware ray queries: BLAS per chunk, TLAS per frame, RT sun shadows  |
+//! | `dlss`  | `dlss`   | DLSS through NVIDIA Streamline (integration point, SDK not linked)    |
 //!
 //! The contract is shaped so those backends need no engine changes:
 //! - Chunk geometry arrives as [`cubler_voxel::ChunkMesh`] via `upload_chunk`, which maps
@@ -20,6 +22,8 @@
 pub mod camera;
 #[cfg(feature = "dlss")]
 pub mod dlss;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod null;
 #[cfg(feature = "rtx")]
 pub mod rtx;
@@ -118,6 +122,10 @@ pub trait RenderBackend: Send {
     fn upload_chunk(&mut self, pos: ChunkPos, mesh: &ChunkMesh);
     fn remove_chunk(&mut self, pos: ChunkPos);
     fn render(&mut self, frame: &FrameInputs) -> Result<FrameStats>;
+    /// Reads back the last rendered frame as sRGB RGBA8, if this backend draws pixels.
+    fn read_output(&mut self) -> Option<Result<(UVec2, Vec<u8>)>> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -126,18 +134,21 @@ pub enum RenderBackendKind {
     /// Headless, no GPU. Default for tests, CI and agents.
     #[default]
     Null,
-    /// Vulkan with hardware ray tracing (feature `rtx`).
-    VulkanRt,
+    /// wgpu GPU renderer, offscreen (feature `gpu`; ray tracing with feature `rtx`).
+    /// Windowed apps construct `gpu::GpuRenderer` themselves and use `Engine::with_renderer`.
+    Gpu,
 }
 
 pub fn create_backend(kind: RenderBackendKind) -> Result<Box<dyn RenderBackend>> {
     match kind {
         RenderBackendKind::Null => Ok(Box::new(null::NullRenderer::default())),
-        #[cfg(feature = "rtx")]
-        RenderBackendKind::VulkanRt => rtx::create(),
-        #[cfg(not(feature = "rtx"))]
-        RenderBackendKind::VulkanRt => Err(Error::BackendUnavailable(
-            "Vulkan RT backend not compiled in; rebuild with `--features rtx`".into(),
+        #[cfg(feature = "gpu")]
+        RenderBackendKind::Gpu => Ok(Box::new(gpu::GpuRenderer::new_headless(
+            RenderSettings::default(),
+        )?)),
+        #[cfg(not(feature = "gpu"))]
+        RenderBackendKind::Gpu => Err(Error::BackendUnavailable(
+            "GPU backend not compiled in; rebuild with `--features gpu` (or `rtx`)".into(),
         )),
     }
 }

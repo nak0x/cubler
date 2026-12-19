@@ -19,15 +19,19 @@ cubler-engine = { path = "crates/cubler-engine" }
 cubler-mcp = { path = "crates/cubler-mcp" }
 
 # External crates: keep this list short. Every new dependency must earn its place.
+bytemuck = { version = "1", features = ["derive"] }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 glam = { version = "0.30", features = ["serde"] }
 hecs = "0.11"
 png = "0.18"
+pollster = "0.4"
 rayon = "1"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+wgpu = "31"
+winit = "0.30"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

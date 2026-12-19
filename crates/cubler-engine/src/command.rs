@@ -107,7 +107,7 @@ pub enum Command {
     },
     /// Render one frame and return its stats.
     RenderFrame,
-    /// Render the world from the camera on the CPU (works without a GPU) and return a PNG.
+    /// Render the world from the camera and return a PNG (CPU ray caster or the GPU backend).
     Screenshot {
         #[serde(default = "default_shot_w")]
         width: u32,
@@ -115,6 +115,9 @@ pub enum Command {
         height: u32,
         #[serde(default = "default_true")]
         shadows: bool,
+        /// `auto` uses the GPU renderer when one is active, else the CPU ray caster.
+        #[serde(default)]
+        renderer: ScreenshotRenderer,
     },
     /// Keep chunks generated around the camera (`radius` in chunks, default 8).
     SetStreaming {
@@ -154,6 +157,15 @@ pub enum Command {
         #[serde(default)]
         tag: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenshotRenderer {
+    #[default]
+    Auto,
+    Software,
+    Gpu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

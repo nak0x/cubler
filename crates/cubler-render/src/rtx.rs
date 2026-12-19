@@ -1,26 +1,20 @@
-//! Vulkan hardware ray-tracing backend: integration point.
+//! Hardware ray tracing (feature `rtx`), implemented inside the [`crate::gpu`] backend.
 //!
-//! Plan (keep current as work lands):
-//! 1. Device: `ash` + `gpu-allocator`. Require `VK_KHR_acceleration_structure`,
-//!    `VK_KHR_ray_query` (hybrid) and `VK_KHR_ray_tracing_pipeline` (path tracing),
-//!    `VK_KHR_buffer_device_address`. Report them through [`RenderCaps`](crate::RenderCaps).
-//! 2. Geometry: `upload_chunk` -> vertex/index buffers -> one BLAS per chunk
-//!    (`PREFER_FAST_TRACE`, compacted). Rebuild only dirty chunks; budget N builds per frame.
-//! 3. Each frame: rebuild the TLAS from visible chunk instances (cheap, thousands of instances).
-//! 4. Materials: block albedo/emission/roughness in a storage buffer indexed by block id;
-//!    emissive blocks become light candidates for ReSTIR DI / GI.
-//! 5. Output G-buffer the upscaler needs: color, depth (reverse-Z), motion vectors,
-//!    plus normals/roughness/albedo for DLSS Ray Reconstruction. See [`crate::dlss`].
-//! 6. Optional: NVIDIA RTX Kit pieces (RTXDI, NRD denoisers, RTXGI/SHaRC) slot in here.
+//! What is in place:
+//! - Device creation requests `EXPERIMENTAL_RAY_QUERY` when the adapter supports it
+//!   (`VK_KHR_ray_query` + `VK_KHR_acceleration_structure` on Vulkan, DXR 1.1 on DX12).
+//!   [`RenderCaps::hardware_ray_tracing`](crate::RenderCaps) reports the result.
+//! - Each uploaded chunk mesh gets a BLAS (`PREFER_FAST_TRACE`), built in the next frame's
+//!   command buffer; the TLAS holds one identity-transform instance per chunk (meshes are
+//!   already in world space) and is rebuilt when chunks change.
+//! - Render path `hybrid`: the chunk fragment shader traces a shadow ray toward the sun
+//!   with `rayQueryInitialize`/`rayQueryProceed` (see `gpu/shaders/scene.wgsl`, `//RT:`).
 //!
-//! Until implemented, [`create`] reports unavailable so the engine falls back to `null`.
+//! Next steps:
+//! - Ray-traced AO and one-bounce GI from emissive blocks (needs per-instance material
+//!   lookup: instance custom index -> chunk, primitive index -> block colour buffer).
+//! - `path_traced` path with a denoiser (NRD) or DLSS Ray Reconstruction.
+//! - BLAS compaction and refit for small edits; budget builds per frame.
 
-use crate::RenderBackend;
-use cubler_core::{Error, Result};
-
-pub fn create() -> Result<Box<dyn RenderBackend>> {
-    Err(Error::BackendUnavailable(
-        "Vulkan RT backend is scaffolded but not implemented yet (see cubler-render/src/rtx.rs)"
-            .into(),
-    ))
-}
+/// Whether ray tracing was compiled in. Runtime support is in `RenderCaps`.
+pub const COMPILED: bool = true;

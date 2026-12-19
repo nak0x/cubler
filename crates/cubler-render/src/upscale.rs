@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub enum UpscalerKind {
     #[default]
     None,
+    /// Built-in temporal upscaler (GPU backend): jittered low-res frames + motion vectors
+    /// accumulated into a full-res history. Works on any GPU.
+    Taau,
     /// NVIDIA DLSS (RTX GPUs), via Streamline.
     Dlss,
     /// AMD FidelityFX Super Resolution (any GPU). Useful non-NVIDIA fallback.

@@ -1,4 +1,4 @@
-use crate::command::{Command, TerrainKind};
+use crate::command::{Command, ScreenshotRenderer, TerrainKind};
 use cubler_core::{
     Error, FixedTimestep, Result,
     math::{IVec3, Mat4, UVec2},
@@ -71,8 +71,17 @@ impl std::fmt::Debug for Engine {
 
 impl Engine {
     pub fn new(config: EngineConfig) -> Result<Self> {
+        let renderer = cubler_render::create_backend(config.render_backend)?;
+        Self::with_renderer(config, renderer)
+    }
+
+    /// Builds an engine around a renderer you constructed yourself (e.g. a GPU renderer
+    /// bound to a window). `config.render` is applied to it.
+    pub fn with_renderer(
+        config: EngineConfig,
+        mut renderer: Box<dyn RenderBackend>,
+    ) -> Result<Self> {
         let physics = cubler_physics::create_backend(config.physics_backend, config.physics)?;
-        let mut renderer = cubler_render::create_backend(config.render_backend)?;
         renderer.configure(config.render)?;
         Ok(Self {
             world: World::new(BlockRegistry::default()),
@@ -181,6 +190,62 @@ impl Engine {
             ));
         }
         Ok(self.config.save_dir.join(format!("{name}.cubw")))
+    }
+
+    /// Renders the current view to PNG bytes. Returns the PNG and which renderer drew it.
+    pub fn screenshot_png(
+        &mut self,
+        width: u32,
+        height: u32,
+        shadows: bool,
+        renderer: ScreenshotRenderer,
+    ) -> Result<(Vec<u8>, &'static str)> {
+        if !(16..=2048).contains(&width) || !(16..=2048).contains(&height) {
+            return Err(Error::InvalidArgument(
+                "width and height must be in 16..=2048".into(),
+            ));
+        }
+        let use_gpu = match renderer {
+            ScreenshotRenderer::Software => false,
+            ScreenshotRenderer::Gpu => true,
+            ScreenshotRenderer::Auto => self.renderer.caps().backend != "null",
+        };
+        let (rgba, used) = if use_gpu {
+            (self.gpu_screenshot(width, height)?, "gpu")
+        } else {
+            self.flush_world_changes();
+            let settings = software::SoftwareSettings {
+                shadows,
+                ..Default::default()
+            };
+            (
+                software::render_rgba(&self.world, &self.camera, width, height, &settings),
+                "software",
+            )
+        };
+        Ok((software::encode_png(&rgba, width, height)?, used))
+    }
+
+    /// Renders one frame at `width`x`height` on the active (GPU) backend and reads it back.
+    /// Temporal upscaling is disabled for the shot so a single frame is fully resolved.
+    fn gpu_screenshot(&mut self, width: u32, height: u32) -> Result<Vec<u8>> {
+        let saved = self.renderer.settings();
+        let mut shot = saved;
+        shot.output_resolution = UVec2::new(width, height);
+        shot.upscaler = cubler_render::UpscalerKind::None;
+        self.renderer.configure(shot)?;
+        self.reset_history = true;
+        let result = self.render_frame().and_then(|_| {
+            self.renderer.read_output().unwrap_or_else(|| {
+                Err(Error::BackendUnavailable(format!(
+                    "render backend '{}' cannot read back pixels; use renderer=software",
+                    self.renderer.caps().backend
+                )))
+            })
+        });
+        self.renderer.configure(saved)?;
+        self.reset_history = true;
+        Ok(result?.1)
     }
 
     /// Saves all loaded chunks plus edited chunks parked by the streamer.
@@ -470,25 +535,14 @@ impl Engine {
                 width,
                 height,
                 shadows,
+                renderer,
             } => {
-                if !(16..=2048).contains(&width) || !(16..=2048).contains(&height) {
-                    return Err(Error::InvalidArgument(
-                        "width and height must be in 16..=2048".into(),
-                    ));
-                }
-                self.flush_world_changes();
-                let settings = software::SoftwareSettings {
-                    shadows,
-                    ..Default::default()
-                };
                 let started = std::time::Instant::now();
-                let rgba =
-                    software::render_rgba(&self.world, &self.camera, width, height, &settings);
-                let png = software::encode_png(&rgba, width, height)?;
+                let (png, used) = self.screenshot_png(width, height, shadows, renderer)?;
                 json!({
                     "width": width,
                     "height": height,
-                    "renderer": "software",
+                    "renderer": used,
                     "camera": self.camera,
                     "render_ms": started.elapsed().as_secs_f32() * 1000.0,
                     "png_base64": cubler_core::base64::encode(&png),

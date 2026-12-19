@@ -10,6 +10,12 @@ name = "cubler-mcp"
 path = "src/main.rs"
 bench = false
 
+[features]
+default = []
+# `cubler-mcp --gpu` renders with the wgpu backend (screenshots from the real renderer).
+gpu = ["cubler-engine/gpu"]
+rtx = ["cubler-engine/rtx"]
+
 [lib]
 # Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
 bench = false

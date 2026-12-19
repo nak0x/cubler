@@ -7,16 +7,21 @@ rust-version.workspace = true
 
 [features]
 default = []
-# Vulkan hardware ray tracing (VK_KHR_acceleration_structure + ray_query/pipeline). Integration point: src/rtx.rs.
-rtx = []
-# NVIDIA DLSS Super Resolution / Ray Reconstruction / Frame Generation via Streamline. Integration point: src/dlss.rs.
-dlss = []
+# wgpu GPU renderer (Vulkan / DX12 / Metal): src/gpu/.
+gpu = ["dep:wgpu", "dep:bytemuck", "dep:pollster"]
+# Hardware ray tracing through ray queries (BLAS per chunk, TLAS, RT shadows): src/rtx.rs.
+rtx = ["gpu"]
+# NVIDIA DLSS via Streamline. Integration point: src/dlss.rs.
+dlss = ["gpu"]
 
 [lib]
 # Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
 bench = false
 
 [dependencies]
+bytemuck = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
 cubler-core.workspace = true
 cubler-voxel.workspace = true
 glam.workspace = true

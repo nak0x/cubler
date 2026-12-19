@@ -15,7 +15,7 @@ mod engine;
 pub mod entities;
 pub mod scenario;
 
-pub use command::{Command, TerrainKind};
+pub use command::{Command, ScreenshotRenderer, TerrainKind};
 pub use engine::{Engine, EngineConfig};
 
 pub use cubler_physics as physics;

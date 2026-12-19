@@ -226,7 +226,7 @@ pub const TOOLS: &[Tool] = &[
                     "width": { "type": "integer", "minimum": 1 },
                     "height": { "type": "integer", "minimum": 1 },
                     "path": { "type": "string", "enum": ["raster", "hybrid", "path_traced"] },
-                    "upscaler": { "type": "string", "enum": ["none", "dlss", "fsr"] },
+                    "upscaler": { "type": "string", "enum": ["none", "taau", "dlss", "fsr"] },
                     "quality": { "type": "string", "enum": ["native_aa", "quality", "balanced", "performance", "ultra_performance"] },
                 }),
                 &[],
@@ -244,14 +244,15 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "screenshot",
-        description: "Render the world from the current camera (CPU ray caster, no GPU needed) and return a PNG image you can look at. Position the camera first with set_camera.",
+        description: "Render the world from the current camera and return a PNG image you can look at (GPU renderer when active, otherwise a CPU ray caster that needs no GPU). Position the camera first with set_camera.",
         schema: || {
             obj(
                 json!({
-                    "width": { "type": "integer", "minimum": 16, "maximum": 2048, "description": "default 640" },
-                    "height": { "type": "integer", "minimum": 16, "maximum": 2048, "description": "default 360" },
-                    "shadows": { "type": "boolean", "description": "default true" },
-                }),
+                        "width": { "type": "integer", "minimum": 16, "maximum": 2048, "description": "default 640" },
+                        "height": { "type": "integer", "minimum": 16, "maximum": 2048, "description": "default 360" },
+                        "shadows": { "type": "boolean", "description": "default true (software renderer)" },
+                "renderer": { "type": "string", "enum": ["auto", "software", "gpu"], "description": "auto: GPU renderer if active, else CPU ray caster" },
+                    }),
                 &[],
             )
         },
