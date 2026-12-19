@@ -7,14 +7,15 @@ rust-version.workspace = true
 
 [features]
 default = []
-# NVIDIA PhysX 5 backend. Integration point only for now: see src/physx.rs.
-physx = []
+# NVIDIA PhysX 5 backend (builds the PhysX C++ SDK from source; needs a C++ compiler).
+physx = ["dep:physx-sys"]
 
 [lib]
 # Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
 bench = false
 
 [dependencies]
+physx-sys = { workspace = true, optional = true }
 cubler-core.workspace = true
 cubler-voxel.workspace = true
 glam.workspace = true

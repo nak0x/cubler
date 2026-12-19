@@ -23,6 +23,7 @@ bytemuck = { version = "1", features = ["derive"] }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 glam = { version = "0.30", features = ["serde"] }
 hecs = "0.11"
+physx-sys = "0.11"
 png = "0.18"
 pollster = "0.4"
 rayon = "1"

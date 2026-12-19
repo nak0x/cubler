@@ -5,8 +5,8 @@
 //!
 //! - [`builtin::BuiltinPhysics`]: dependency-free AABB-vs-voxel solver. Deterministic,
 //!   fast for characters, items and falling blocks. Default.
-//! - [`physx`] (feature `physx`): NVIDIA PhysX 5 (CPU or GPU rigid bodies, articulations,
-//!   particles). Integration point, not implemented yet.
+//! - `physx` (feature `physx`): NVIDIA PhysX 5.1 rigid bodies, with voxel chunks as
+//!   static actors made of greedy-merged boxes.
 //!
 //! Design rules for backends:
 //! - Bodies are addressed by opaque [`BodyHandle`]s; never expose backend pointers.

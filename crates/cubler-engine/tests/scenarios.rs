@@ -34,3 +34,20 @@ fn all_scenarios_pass() {
         failures.join("\n")
     );
 }
+
+/// The same physics scenario must hold on PhysX (scenarios using built-in-only features
+/// such as `step_height` are not run here).
+#[cfg(feature = "physx")]
+#[test]
+fn box_scenario_passes_on_physx() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/box_lands_on_floor.json");
+    let scenario: Scenario = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let config = cubler_engine::EngineConfig {
+        physics_backend: cubler_engine::physics::PhysicsBackendKind::Physx,
+        ..Default::default()
+    };
+    let mut engine = Engine::new(config).unwrap();
+    let report = run(&mut engine, &scenario);
+    assert!(report.passed, "{:?}", report.failure);
+}

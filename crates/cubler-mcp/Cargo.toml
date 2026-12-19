@@ -15,6 +15,8 @@ default = []
 # `cubler-mcp --gpu` renders with the wgpu backend (screenshots from the real renderer).
 gpu = ["cubler-engine/gpu"]
 rtx = ["cubler-engine/rtx"]
+# `cubler-mcp --physx` simulates with NVIDIA PhysX.
+physx = ["cubler-engine/physx"]
 
 [lib]
 # Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.

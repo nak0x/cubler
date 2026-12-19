@@ -14,6 +14,7 @@
 
 pub mod block;
 pub mod chunk;
+pub mod collision;
 pub mod mesh;
 pub mod persist;
 pub mod raycast;
