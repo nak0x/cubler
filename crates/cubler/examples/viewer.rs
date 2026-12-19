@@ -7,6 +7,9 @@
 //! Ctrl = fast, R toggles the hybrid ray-traced path, U cycles the upscaler, P screenshot
 //! (saved to screenshot.png), Esc quits.
 //!
+//! GPU trouble: `CUBLER_BACKEND=dx12|vulkan` picks the backend, `CUBLER_NO_RT=1` skips
+//! hardware ray tracing, `CUBLER_LOG=warn` shows more of wgpu's log.
+//!
 //! The process also speaks MCP on stdin/stdout, so a coding agent can register it as its
 //! MCP server and edit the world you are looking at:
 //! `claude mcp add cubler-live -- cargo run -q --release --example viewer --features window`
@@ -232,7 +235,13 @@ impl ApplicationHandler for App {
                             self.fps_timer = Instant::now();
                         }
                     }
-                    Err(e) => eprintln!("render error: {e}"),
+                    Err(e) => {
+                        eprintln!("render error: {e}");
+                        if e.to_string().contains("device lost") {
+                            // Nothing will draw again; quit with the reason on screen.
+                            event_loop.exit();
+                        }
+                    }
                 }
             }
             _ => {}
@@ -254,7 +263,39 @@ impl ApplicationHandler for App {
     }
 }
 
+/// Prints wgpu's own log lines. On Vulkan, wgpu explains a lost device or a failed GPU
+/// allocation only through `log`, so without this the viewer would just show a black
+/// window. `CUBLER_LOG=warn|info|debug` shows more.
+struct StderrLog(log::LevelFilter);
+
+impl log::Log for StderrLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= self.0
+    }
+    fn log(&self, r: &log::Record) {
+        if self.enabled(r.metadata()) {
+            eprintln!("[{} {}] {}", r.level(), r.target(), r.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
+fn init_log() {
+    let level = match std::env::var("CUBLER_LOG").as_deref() {
+        Ok("warn") => log::LevelFilter::Warn,
+        Ok("info") => log::LevelFilter::Info,
+        Ok("debug") => log::LevelFilter::Debug,
+        Ok("trace") => log::LevelFilter::Trace,
+        _ => log::LevelFilter::Error,
+    };
+    let logger: &'static StderrLog = Box::leak(Box::new(StderrLog(level)));
+    if log::set_logger(logger).is_ok() {
+        log::set_max_level(level);
+    }
+}
+
 fn main() {
+    init_log();
     // MCP requests arrive on stdin and are applied between frames.
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {

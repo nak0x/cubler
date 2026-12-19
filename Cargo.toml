@@ -10,6 +10,7 @@ rust-version = "1.88"
 repository = "https://github.com/nak0x/cubler"
 
 [workspace.dependencies]
+log = "0.4"
 # Internal crates (dependency order: core -> voxel -> physics/render -> engine -> mcp/cubler)
 cubler-core = { path = "crates/cubler-core" }
 cubler-voxel = { path = "crates/cubler-voxel" }

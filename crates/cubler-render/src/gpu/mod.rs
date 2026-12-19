@@ -23,6 +23,7 @@ use cubler_core::{Error, Result};
 use cubler_voxel::{ChunkMesh, ChunkPos};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
+use std::sync::{Arc, Mutex};
 
 pub use wgpu;
 
@@ -104,6 +105,7 @@ impl std::fmt::Debug for GpuTarget {
 pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    lost: LostFlag,
     adapter_info: wgpu::AdapterInfo,
     ray_query: bool,
     settings: RenderSettings,
@@ -384,10 +386,11 @@ fn uniform_entry() -> wgpu::BindGroupLayoutEntry {
 /// Chooses an adapter. Order of preference: matches `CUBLER_BACKEND` (vulkan, dx12, metal,
 /// gl) if set; can present to the surface; discrete GPU; Vulkan (the backend RT and the
 /// planned DLSS integration are developed and tested on); supports ray queries.
-async fn pick_adapter(
+/// Returns every usable adapter, best first.
+async fn rank_adapters(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'static>>,
-) -> Result<wgpu::Adapter> {
+) -> Result<Vec<wgpu::Adapter>> {
     let wanted = std::env::var("CUBLER_BACKEND")
         .ok()
         .map(|b| b.to_lowercase());
@@ -417,12 +420,163 @@ async fn pick_adapter(
         s
     };
     adapters.sort_by_key(|a| std::cmp::Reverse(score(a)));
-    adapters.into_iter().next().ok_or_else(|| {
-        Error::BackendUnavailable(match wanted {
+    if adapters.is_empty() {
+        return Err(Error::BackendUnavailable(match wanted {
             Some(w) => format!("no GPU adapter for CUBLER_BACKEND={w}"),
             None => "no GPU adapter found".into(),
+        }));
+    }
+    Ok(adapters)
+}
+
+/// Set by the device-lost callback. wgpu reports a lost device only through that callback
+/// (errors on a lost device are dropped silently), and on Vulkan it treats any unexpected
+/// driver or allocator failure as a lost device.
+type LostFlag = Arc<Mutex<Option<String>>>;
+
+async fn request_device(
+    adapter: &wgpu::Adapter,
+    rt: bool,
+) -> std::result::Result<(wgpu::Device, wgpu::Queue, LostFlag), String> {
+    let (features, limits) = if rt {
+        (
+            wgpu::Features::EXPERIMENTAL_RAY_QUERY,
+            wgpu::Limits::default().using_minimum_supported_acceleration_structure_values(),
+        )
+    } else {
+        (wgpu::Features::empty(), wgpu::Limits::default())
+    };
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("cubler"),
+            required_features: features,
+            required_limits: limits.using_resolution(adapter.limits()),
+            // SAFETY-ish: only used when the `rtx` feature asks for ray queries; wgpu
+            // marks the whole acceleration-structure API as experimental.
+            experimental_features: if rt {
+                unsafe { wgpu::ExperimentalFeatures::enabled() }
+            } else {
+                wgpu::ExperimentalFeatures::disabled()
+            },
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            default_queue: wgpu::QueueDescriptor { label: None },
         })
-    })
+        .await
+        .map_err(|e| format!("request device: {e}"))?;
+    let lost: LostFlag = Arc::default();
+    let flag = lost.clone();
+    device.set_device_lost_callback(move |reason, msg| {
+        eprintln!("cubler gpu device lost ({reason:?}): {msg}");
+        *flag.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{reason:?}: {msg}"));
+    });
+    // Report validation errors instead of wgpu's default panic; critical paths also
+    // use error scopes and recover (see `upload_chunk`).
+    device.on_uncaptured_error(Arc::new(|e: wgpu::Error| {
+        eprintln!("cubler gpu error: {e}")
+    }));
+    Ok((device, queue, lost))
+}
+
+/// Runs a tiny version of the real workload (buffers, a texture, a submit and, with ray
+/// queries, a BLAS + TLAS build) and reports the first failure. Some driver and wgpu
+/// combinations accept a device and then lose it on the first allocation.
+fn self_test(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    lost: &LostFlag,
+    rt: bool,
+) -> Option<String> {
+    let scopes = [
+        device.push_error_scope(wgpu::ErrorFilter::Validation),
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
+        device.push_error_scope(wgpu::ErrorFilter::Internal),
+    ];
+    let extra = if rt {
+        wgpu::BufferUsages::BLAS_INPUT
+    } else {
+        wgpu::BufferUsages::empty()
+    };
+    let tri = [Vertex::zeroed(); 3];
+    let mut tri_pos = tri;
+    tri_pos[1].pos = [1.0, 0.0, 0.0];
+    tri_pos[2].pos = [0.0, 1.0, 0.0];
+    let vbuf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("self-test vertices"),
+        size: std::mem::size_of_val(&tri_pos) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | extra,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&vbuf, 0, bytemuck::cast_slice(&tri_pos));
+    let indices = [0u32, 1, 2, 0];
+    let ibuf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("self-test indices"),
+        size: std::mem::size_of_val(&indices) as u64,
+        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST | extra,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&ibuf, 0, bytemuck::cast_slice(&indices));
+    let _tex = texture(
+        device,
+        "self-test",
+        UVec2::splat(16),
+        HDR,
+        wgpu::TextureUsages::RENDER_ATTACHMENT,
+    );
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut keep = None;
+    if rt {
+        let size = wgpu::BlasTriangleGeometrySizeDescriptor {
+            vertex_format: wgpu::VertexFormat::Float32x3,
+            vertex_count: 3,
+            index_format: Some(wgpu::IndexFormat::Uint32),
+            index_count: Some(3),
+            flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+        };
+        let blas = device.create_blas(
+            &wgpu::CreateBlasDescriptor {
+                label: Some("self-test"),
+                flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+                update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+            },
+            wgpu::BlasGeometrySizeDescriptors::Triangles {
+                descriptors: vec![size.clone()],
+            },
+        );
+        let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
+            label: Some("self-test"),
+            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+            max_instances: 1,
+        });
+        tlas[0] = Some(wgpu::TlasInstance::from_blas_untransformed(&blas));
+        let entry = wgpu::BlasBuildEntry {
+            blas: &blas,
+            geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
+                size: &size,
+                vertex_buffer: &vbuf,
+                first_vertex: 0,
+                vertex_stride: std::mem::size_of::<Vertex>() as u64,
+                index_buffer: Some(&ibuf),
+                first_index: Some(0),
+                transform_buffer: None,
+                transform_buffer_offset: None,
+            }]),
+        };
+        encoder.build_acceleration_structures(std::iter::once(&entry), std::iter::once(&tlas));
+        keep = Some((blas, tlas));
+    }
+    queue.submit([encoder.finish()]);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    drop(keep);
+    let mut first = None;
+    for scope in scopes.into_iter().rev() {
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            first.get_or_insert_with(|| e.to_string());
+        }
+    }
+    let lost = lost.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    lost.map(|l| format!("device lost: {l}")).or(first)
 }
 
 impl GpuRenderer {
@@ -445,43 +599,51 @@ impl GpuRenderer {
                     .map_err(|e| Error::BackendUnavailable(format!("create surface: {e}")))?,
             ),
         };
-        let adapter = pick_adapter(&instance, surface.as_ref()).await?;
-        let adapter_info = adapter.get_info();
-        let want_rt = cfg!(feature = "rtx")
-            && adapter
-                .features()
-                .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
-        let (features, limits) = if want_rt {
-            (
-                wgpu::Features::EXPERIMENTAL_RAY_QUERY,
-                wgpu::Limits::default().using_minimum_supported_acceleration_structure_values(),
-            )
-        } else {
-            (wgpu::Features::empty(), wgpu::Limits::default())
+        let force_no_rt = std::env::var_os("CUBLER_NO_RT").is_some();
+        let mut failures = Vec::new();
+        let mut chosen = None;
+        'search: for adapter in rank_adapters(&instance, surface.as_ref()).await? {
+            let info = adapter.get_info();
+            let can_rt = cfg!(feature = "rtx")
+                && !force_no_rt
+                && adapter
+                    .features()
+                    .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+            for rt in [true, false] {
+                if rt && !can_rt {
+                    continue;
+                }
+                let attempt = format!("{} ({:?}, ray queries {rt})", info.name, info.backend);
+                match request_device(&adapter, rt).await {
+                    Err(e) => failures.push(format!("{attempt}: {e}")),
+                    Ok((device, queue, lost)) => match self_test(&device, &queue, &lost, rt) {
+                        Some(e) => {
+                            eprintln!("cubler: GPU self-test failed on {attempt}: {e}");
+                            failures.push(format!("{attempt}: {e}"));
+                        }
+                        None => {
+                            chosen = Some((adapter, device, queue, lost, rt));
+                            break 'search;
+                        }
+                    },
+                }
+            }
+        }
+        let Some((adapter, device, queue, lost, want_rt)) = chosen else {
+            return Err(Error::BackendUnavailable(format!(
+                "no working GPU device: {}",
+                failures.join("; ")
+            )));
         };
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("cubler"),
-                required_features: features,
-                required_limits: limits.using_resolution(adapter.limits()),
-                // SAFETY-ish: only used when the `rtx` feature asks for ray queries; wgpu
-                // marks the whole acceleration-structure API as experimental.
-                experimental_features: if want_rt {
-                    unsafe { wgpu::ExperimentalFeatures::enabled() }
-                } else {
-                    wgpu::ExperimentalFeatures::disabled()
-                },
-                memory_hints: wgpu::MemoryHints::Performance,
-                trace: wgpu::Trace::Off,
-                default_queue: wgpu::QueueDescriptor { label: None },
-            })
-            .await
-            .map_err(|e| Error::BackendUnavailable(format!("request device: {e}")))?;
-        // Report validation errors instead of wgpu's default panic; critical paths also
-        // use error scopes and recover (see `upload_chunk`).
-        device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| {
-            eprintln!("cubler gpu error: {e}")
-        }));
+        if !failures.is_empty() {
+            eprintln!(
+                "cubler: using {} ({:?}, ray queries {want_rt}) after {} failed attempt(s)",
+                adapter.get_info().name,
+                adapter.get_info().backend,
+                failures.len()
+            );
+        }
+        let adapter_info = adapter.get_info();
 
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
@@ -603,6 +765,7 @@ impl GpuRenderer {
         let mut r = Self {
             device,
             queue,
+            lost,
             adapter_info,
             ray_query: want_rt,
             settings,
@@ -926,6 +1089,11 @@ impl RenderBackend for GpuRenderer {
     }
 
     fn render(&mut self, frame: &FrameInputs) -> Result<FrameStats> {
+        if let Some(reason) = self.lost_reason() {
+            return Err(Error::BackendUnavailable(format!(
+                "GPU device lost: {reason}"
+            )));
+        }
         let started = std::time::Instant::now();
         let mut encoder = self
             .device
@@ -1167,13 +1335,17 @@ impl GpuRenderer {
         vertices: &[Vertex],
         indices: &[u32],
         rt: bool,
-    ) -> std::result::Result<(wgpu::Buffer, wgpu::Buffer), wgpu::Error> {
+    ) -> std::result::Result<(wgpu::Buffer, wgpu::Buffer), String> {
         let extra = if rt {
             wgpu::BufferUsages::BLAS_INPUT
         } else {
             wgpu::BufferUsages::empty()
         };
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scopes = [
+            self.device.push_error_scope(wgpu::ErrorFilter::Validation),
+            self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
+            self.device.push_error_scope(wgpu::ErrorFilter::Internal),
+        ];
         let make = |label, bytes: &[u8], usage| {
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -1194,10 +1366,24 @@ impl GpuRenderer {
             bytemuck::cast_slice(indices),
             wgpu::BufferUsages::INDEX,
         );
-        match pollster::block_on(scope.pop()) {
-            Some(e) => Err(e),
-            None => Ok((v, i)),
+        let mut first = None;
+        for scope in scopes.into_iter().rev() {
+            if let Some(e) = pollster::block_on(scope.pop()) {
+                first.get_or_insert(e);
+            }
         }
+        match first {
+            Some(e) => Err(e.to_string()),
+            None => match self.lost_reason() {
+                Some(l) => Err(format!("GPU device lost: {l}")),
+                None => Ok((v, i)),
+            },
+        }
+    }
+
+    /// Why the device was lost, if it was.
+    pub fn lost_reason(&self) -> Option<String> {
+        self.lost.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Falls back to raster-only rendering (after a ray-tracing resource was rejected).

@@ -12,7 +12,7 @@ gpu = ["cubler-engine/gpu"]
 rtx = ["cubler-engine/rtx"]
 dlss = ["cubler-engine/dlss"]
 # Windowed viewer example (`cargo run --release --example viewer --features window`).
-window = ["gpu", "dep:winit", "dep:cubler-mcp"]
+window = ["gpu", "dep:winit", "dep:cubler-mcp", "dep:log"]
 
 [lib]
 # Benchmarks live in benches/ (criterion); keep libtest from receiving criterion flags.
@@ -23,6 +23,7 @@ cubler-core.workspace = true
 cubler-engine.workspace = true
 cubler-mcp = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
