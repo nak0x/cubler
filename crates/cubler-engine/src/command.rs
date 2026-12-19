@@ -1,0 +1,130 @@
+use cubler_core::math::{IVec3, Vec3};
+use cubler_physics::{BodyHandle, BodyKind};
+use cubler_render::{RenderPath, UpscaleQuality, UpscalerKind};
+use serde::{Deserialize, Serialize};
+
+/// Every operation an external driver (MCP agent, test, script) can perform.
+///
+/// JSON shape: `{"cmd": "set_block", "pos": [0, 4, 0], "block": "stone"}`.
+/// Vectors are JSON arrays `[x, y, z]`. Blocks are referenced by name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    /// Engine version, backends, tick, world size.
+    Info,
+    /// All registered block types and their properties.
+    ListBlocks,
+    GetBlock {
+        pos: IVec3,
+    },
+    SetBlock {
+        pos: IVec3,
+        block: String,
+    },
+    /// Fill the inclusive box `[min, max]` with one block ("air" clears).
+    Fill {
+        min: IVec3,
+        max: IVec3,
+        block: String,
+    },
+    /// Generate terrain centred on the origin.
+    Generate {
+        terrain: TerrainKind,
+        #[serde(default)]
+        seed: u32,
+        #[serde(default = "default_radius")]
+        radius: i32,
+    },
+    /// Dump block names in the inclusive box (at most 32768 voxels) as a palette + indices.
+    Region {
+        min: IVec3,
+        max: IVec3,
+    },
+    Raycast {
+        origin: Vec3,
+        direction: Vec3,
+        #[serde(default = "default_ray")]
+        max_distance: f32,
+    },
+    SpawnBody {
+        position: Vec3,
+        #[serde(default = "default_half")]
+        half_extents: Vec3,
+        #[serde(default)]
+        kind: BodyKind,
+        #[serde(default = "default_mass")]
+        mass: f32,
+        #[serde(default)]
+        velocity: Vec3,
+    },
+    RemoveBody {
+        body: BodyHandle,
+    },
+    GetBody {
+        body: BodyHandle,
+    },
+    SetVelocity {
+        body: BodyHandle,
+        velocity: Vec3,
+    },
+    ApplyImpulse {
+        body: BodyHandle,
+        impulse: Vec3,
+    },
+    ListBodies,
+    /// Advance the simulation by `ticks` fixed steps.
+    Step {
+        #[serde(default = "default_ticks")]
+        ticks: u32,
+    },
+    SetCamera {
+        #[serde(default)]
+        position: Option<Vec3>,
+        #[serde(default)]
+        yaw_degrees: Option<f32>,
+        #[serde(default)]
+        pitch_degrees: Option<f32>,
+        #[serde(default)]
+        fov_y_degrees: Option<f32>,
+    },
+    /// Renderer capabilities (RT support, available upscalers, ...).
+    RenderCaps,
+    /// Change render settings. Omitted fields keep their current value.
+    ConfigureRender {
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
+        #[serde(default)]
+        path: Option<RenderPath>,
+        #[serde(default)]
+        upscaler: Option<UpscalerKind>,
+        #[serde(default)]
+        quality: Option<UpscaleQuality>,
+    },
+    /// Render one frame and return its stats.
+    RenderFrame,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerrainKind {
+    Flat,
+    Hills,
+}
+
+fn default_radius() -> i32 {
+    32
+}
+fn default_ray() -> f32 {
+    128.0
+}
+fn default_half() -> Vec3 {
+    Vec3::splat(0.5)
+}
+fn default_mass() -> f32 {
+    1.0
+}
+fn default_ticks() -> u32 {
+    1
+}

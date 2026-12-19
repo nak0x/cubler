@@ -1,0 +1,23 @@
+[package]
+name = "cubler-render"
+description = "Rendering abstraction layer: backend trait, camera, upscaler contract (DLSS/FSR), headless renderer, RTX integration points."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Vulkan hardware ray tracing (VK_KHR_acceleration_structure + ray_query/pipeline). Integration point: src/rtx.rs.
+rtx = []
+# NVIDIA DLSS Super Resolution / Ray Reconstruction / Frame Generation via Streamline. Integration point: src/dlss.rs.
+dlss = []
+
+[dependencies]
+cubler-core.workspace = true
+cubler-voxel.workspace = true
+glam.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

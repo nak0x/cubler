@@ -1,0 +1,24 @@
+[package]
+name = "cubler-engine"
+description = "Ties world, physics and rendering together behind one serializable Command API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+physx = ["cubler-physics/physx"]
+rtx = ["cubler-render/rtx"]
+dlss = ["cubler-render/dlss"]
+
+[dependencies]
+cubler-core.workspace = true
+cubler-voxel.workspace = true
+cubler-physics.workspace = true
+cubler-render.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

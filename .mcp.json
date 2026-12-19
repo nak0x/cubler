@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cubler": {
+      "command": "cargo",
+      "args": ["run", "--quiet", "--release", "-p", "cubler-mcp"]
+    }
+  }
+}

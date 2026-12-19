@@ -1,0 +1,15 @@
+[package]
+name = "cubler-voxel"
+description = "Voxel storage, block registry, raycasting, meshing and terrain generation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cubler-core.workspace = true
+glam.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "cubler-physics"
+description = "Physics abstraction layer with a built-in voxel AABB solver and a PhysX integration point."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# NVIDIA PhysX 5 backend. Integration point only for now: see src/physx.rs.
+physx = []
+
+[dependencies]
+cubler-core.workspace = true
+cubler-voxel.workspace = true
+glam.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

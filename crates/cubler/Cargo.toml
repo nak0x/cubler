@@ -1,0 +1,22 @@
+[package]
+name = "cubler"
+description = "cubler voxel engine: the one crate games depend on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+physx = ["cubler-engine/physx"]
+rtx = ["cubler-engine/rtx"]
+dlss = ["cubler-engine/dlss"]
+
+[dependencies]
+cubler-core.workspace = true
+cubler-engine.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+repository = "https://github.com/nak0x/cubler"
+
+[workspace.dependencies]
+# Internal crates (dependency order: core -> voxel -> physics/render -> engine -> mcp/cubler)
+cubler-core = { path = "crates/cubler-core" }
+cubler-voxel = { path = "crates/cubler-voxel" }
+cubler-physics = { path = "crates/cubler-physics" }
+cubler-render = { path = "crates/cubler-render" }
+cubler-engine = { path = "crates/cubler-engine" }
+cubler-mcp = { path = "crates/cubler-mcp" }
+
+# External crates: keep this list short. Every new dependency must earn its place.
+glam = { version = "0.30", features = ["serde"] }
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Dependencies are optimized even in dev builds: voxel meshing and physics are
+# unusably slow at opt-level 0, while our own crates stay fast to recompile.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+
+# `cargo build --profile dist` for shipping builds.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+panic = "abort"
+debug = false
