@@ -74,6 +74,13 @@ impl Chunk {
         (local.x + local.z * CHUNK_SIZE + local.y * CHUNK_SIZE * CHUNK_SIZE) as usize
     }
 
+    /// Inverse of [`Chunk::index`].
+    #[inline]
+    pub fn local_of_index(i: usize) -> IVec3 {
+        let i = i as i32;
+        IVec3::new(i & MASK, i >> (2 * SHIFT), (i >> SHIFT) & MASK)
+    }
+
     #[inline]
     pub fn get(&self, local: IVec3) -> BlockId {
         self.blocks[Self::index(local)]
@@ -111,6 +118,18 @@ mod tests {
         let w = IVec3::new(-1, 0, 33);
         assert_eq!(ChunkPos::of_voxel(w).0, IVec3::new(-1, 0, 1));
         assert_eq!(local_of(w), IVec3::new(31, 0, 1));
+    }
+
+    #[test]
+    fn index_roundtrip() {
+        for p in [
+            IVec3::ZERO,
+            IVec3::new(31, 0, 5),
+            IVec3::new(3, 31, 17),
+            IVec3::splat(31),
+        ] {
+            assert_eq!(Chunk::local_of_index(Chunk::index(p)), p);
+        }
     }
 
     #[test]

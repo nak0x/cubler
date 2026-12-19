@@ -107,6 +107,22 @@ pub enum Command {
     },
     /// Render one frame and return its stats.
     RenderFrame,
+    /// Keep chunks generated around the camera (`radius` in chunks, default 8).
+    SetStreaming {
+        enabled: bool,
+        #[serde(default)]
+        generator: Option<cubler_voxel::Generator>,
+        #[serde(default)]
+        radius: Option<i32>,
+    },
+    /// Save the world to `<save_dir>/<name>.cubw`.
+    SaveWorld {
+        name: String,
+    },
+    /// Replace the world with `<save_dir>/<name>.cubw`.
+    LoadWorld {
+        name: String,
+    },
     /// Create a gameplay entity (optionally with a physics body, tags and JSON data).
     SpawnEntity(crate::entities::EntitySpec),
     DespawnEntity {

@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 cubler-core.workspace = true
 glam.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 

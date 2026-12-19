@@ -13,6 +13,9 @@ pub struct World {
     pub registry: BlockRegistry,
     chunks: FxHashMap<ChunkPos, Chunk>,
     dirty: FxHashSet<ChunkPos>,
+    /// Chunks edited through `set_block`/`fill` (as opposed to generated). The streamer
+    /// keeps these instead of discarding them on unload; saves include them.
+    modified: FxHashSet<ChunkPos>,
 }
 
 impl World {
@@ -40,8 +43,71 @@ impl World {
         };
         if old != block {
             self.mark_dirty(cpos, local);
+            self.modified.insert(cpos);
         }
         old
+    }
+
+    /// Inserts (or replaces) a whole chunk, e.g. from a generator or a save file.
+    /// The chunk and its six neighbours are marked dirty.
+    pub fn insert_chunk(&mut self, pos: ChunkPos, chunk: Chunk) {
+        self.chunks.insert(pos, chunk);
+        self.mark_dirty_with_neighbours(pos);
+    }
+
+    /// Like [`World::insert_chunk`], but if the chunk exists, only copies the non-air
+    /// blocks of `chunk` over it (so generating terrain never erases builds).
+    pub fn merge_chunk(&mut self, pos: ChunkPos, chunk: Chunk) {
+        match self.chunks.get_mut(&pos) {
+            None => self.chunks.insert(pos, chunk).map_or((), |_| ()),
+            Some(existing) => {
+                for (i, &b) in chunk.as_slice().iter().enumerate() {
+                    if !b.is_air() {
+                        existing.set(Chunk::local_of_index(i), b);
+                    }
+                }
+            }
+        }
+        self.mark_dirty_with_neighbours(pos);
+    }
+
+    /// Removes a chunk. Consumers learn about it through [`World::take_dirty`]
+    /// (the position is dirty and [`World::chunk`] returns `None`).
+    pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Chunk> {
+        let c = self.chunks.remove(&pos)?;
+        self.modified.remove(&pos);
+        self.mark_dirty_with_neighbours(pos);
+        Some(c)
+    }
+
+    /// Removes every chunk (used before loading a save).
+    pub fn clear(&mut self) {
+        let all: Vec<_> = self.chunks.keys().copied().collect();
+        for p in all {
+            self.remove_chunk(p);
+        }
+    }
+
+    pub fn is_modified(&self, pos: ChunkPos) -> bool {
+        self.modified.contains(&pos)
+    }
+
+    pub fn mark_modified(&mut self, pos: ChunkPos) {
+        self.modified.insert(pos);
+    }
+
+    fn mark_dirty_with_neighbours(&mut self, pos: ChunkPos) {
+        self.dirty.insert(pos);
+        for axis in 0..3 {
+            for s in [-1, 1] {
+                let mut o = IVec3::ZERO;
+                o[axis] = s;
+                let n = ChunkPos(pos.0 + o);
+                if self.chunks.contains_key(&n) {
+                    self.dirty.insert(n);
+                }
+            }
+        }
     }
 
     /// Fills the inclusive box `[min, max]`. Returns the number of voxels written.
@@ -80,7 +146,15 @@ impl World {
 
     /// Drops chunks that became entirely air.
     pub fn prune_empty(&mut self) {
-        self.chunks.retain(|_, c| !c.is_empty());
+        let empty: Vec<_> = self
+            .chunks
+            .iter()
+            .filter(|(_, c)| c.is_empty())
+            .map(|(p, _)| *p)
+            .collect();
+        for p in empty {
+            self.remove_chunk(p);
+        }
     }
 
     fn mark_dirty(&mut self, cpos: ChunkPos, local: IVec3) {

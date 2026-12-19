@@ -243,6 +243,48 @@ pub const TOOLS: &[Tool] = &[
         read_only: false,
     },
     Tool {
+        name: "set_streaming",
+        description: "Enable/disable chunk streaming around the camera. Chunks within `radius` chunks are generated in parallel (budgeted per tick); far ones unload, edited ones are kept.",
+        schema: || {
+            obj(
+                json!({
+                    "enabled": { "type": "boolean" },
+                    "generator": { "type": "object", "description": "{\"kind\": \"hills\", \"seed\": 1} or {\"kind\": \"flat\", \"depth\": 8}",
+                                   "properties": { "kind": { "type": "string", "enum": ["flat", "hills"] }, "seed": { "type": "integer" }, "depth": { "type": "integer" } },
+                                   "required": ["kind"] },
+                    "radius": { "type": "integer", "minimum": 1, "maximum": 64 },
+                }),
+                &["enabled"],
+            )
+        },
+        example: || json!({ "enabled": true, "generator": { "kind": "hills", "seed": 2 }, "radius": 3 }),
+        read_only: false,
+    },
+    Tool {
+        name: "save_world",
+        description: "Save the world (all chunks, including unloaded edits) to saves/<name>.cubw.",
+        schema: || {
+            obj(
+                json!({ "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" } }),
+                &["name"],
+            )
+        },
+        example: || json!({ "name": "mcp_example" }),
+        read_only: false,
+    },
+    Tool {
+        name: "load_world",
+        description: "Replace the current world with saves/<name>.cubw.",
+        schema: || {
+            obj(
+                json!({ "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" } }),
+                &["name"],
+            )
+        },
+        example: || json!({ "name": "mcp_example" }),
+        read_only: false,
+    },
+    Tool {
         name: "spawn_entity",
         description: "Create a gameplay entity. Optional: name, physics body (box), tags, and free-form JSON data (e.g. {\"hp\": 10}). Returns the entity with its id.",
         schema: || {

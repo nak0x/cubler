@@ -7,7 +7,9 @@ use cubler_physics::{BodyDesc, PhysicsBackend, PhysicsBackendKind, PhysicsSettin
 use cubler_render::{
     Camera, FrameInputs, RenderBackend, RenderBackendKind, RenderSettings, upscale,
 };
-use cubler_voxel::{BlockId, BlockRegistry, World, mesh_chunk, raycast, terrain};
+use cubler_voxel::persist::{load, save};
+use cubler_voxel::{BlockId, BlockRegistry, Streamer, World, mesh_chunk, raycast, terrain};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -22,6 +24,8 @@ pub struct EngineConfig {
     pub render: RenderSettings,
     /// Upper bound on voxels touched by a single command (protects against runaway agents).
     pub max_voxels_per_command: u64,
+    /// Directory for `save_world` / `load_world`. Save names are plain file stems.
+    pub save_dir: std::path::PathBuf,
 }
 
 impl Default for EngineConfig {
@@ -33,6 +37,7 @@ impl Default for EngineConfig {
             render_backend: RenderBackendKind::Null,
             render: RenderSettings::default(),
             max_voxels_per_command: 2_000_000,
+            save_dir: "saves".into(),
         }
     }
 }
@@ -43,6 +48,8 @@ pub struct Engine {
     pub renderer: Box<dyn RenderBackend>,
     pub camera: Camera,
     pub entities: crate::entities::Entities,
+    /// Chunk streaming around the camera, when enabled.
+    pub streamer: Option<Streamer>,
     config: EngineConfig,
     clock: FixedTimestep,
     tick: u64,
@@ -73,6 +80,7 @@ impl Engine {
             renderer,
             camera: Camera::default(),
             entities: Default::default(),
+            streamer: None,
             clock: FixedTimestep::new(config.tick_hz),
             config,
             tick: 0,
@@ -136,16 +144,83 @@ impl Engine {
     }
 
     /// Pushes world edits to the renderer (re-mesh) and physics (collision update).
+    /// Streams chunks around the camera (if enabled), then pushes world edits to the
+    /// renderer (parallel re-mesh) and physics (collision update).
     fn flush_world_changes(&mut self) {
+        if let Some(s) = &mut self.streamer {
+            s.update(&mut self.world, self.camera.position);
+        }
         let dirty = self.world.take_dirty();
         if dirty.is_empty() {
             return;
         }
-        for &pos in &dirty {
-            let mesh = mesh_chunk(&self.world, pos);
-            self.renderer.upload_chunk(pos, &mesh);
+        let world = &self.world;
+        let meshes: Vec<_> = dirty
+            .par_iter()
+            .map(|&pos| (pos, mesh_chunk(world, pos)))
+            .collect();
+        for (pos, mesh) in &meshes {
+            if self.world.chunk(*pos).is_none() {
+                self.renderer.remove_chunk(*pos);
+            } else {
+                self.renderer.upload_chunk(*pos, mesh);
+            }
         }
         self.physics.sync_voxels(&self.world, &dirty);
+    }
+
+    fn save_path(&self, name: &str) -> Result<std::path::PathBuf> {
+        let ok = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !ok {
+            return Err(Error::InvalidArgument(
+                "save name must be 1-64 chars of letters, digits, '_' or '-'".into(),
+            ));
+        }
+        Ok(self.config.save_dir.join(format!("{name}.cubw")))
+    }
+
+    /// Saves all loaded chunks plus edited chunks parked by the streamer.
+    pub fn save_world(&self, name: &str) -> Result<Value> {
+        let path = self.save_path(name)?;
+        std::fs::create_dir_all(&self.config.save_dir).map_err(|e| {
+            Error::Internal(format!("create {}: {e}", self.config.save_dir.display()))
+        })?;
+        let tmp = path.with_extension("cubw.tmp");
+        let file = std::fs::File::create(&tmp)
+            .map_err(|e| Error::Internal(format!("{}: {e}", tmp.display())))?;
+        let parked = self.streamer.iter().flat_map(|s| s.parked());
+        let chunks = save(
+            std::io::BufWriter::new(file),
+            &self.world.registry,
+            self.world.chunks().chain(parked),
+        )?;
+        std::fs::rename(&tmp, &path)
+            .map_err(|e| Error::Internal(format!("{}: {e}", path.display())))?;
+        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        Ok(json!({ "path": path, "chunks": chunks, "bytes": bytes }))
+    }
+
+    /// Replaces the world with a save. Loaded chunks count as edited, so streaming keeps them.
+    pub fn load_world(&mut self, name: &str) -> Result<Value> {
+        let path = self.save_path(name)?;
+        let file = std::fs::File::open(&path)
+            .map_err(|e| Error::NotFound(format!("{}: {e}", path.display())))?;
+        let chunks = load(std::io::BufReader::new(file), &self.world.registry)?;
+        self.world.clear();
+        if let Some(s) = &mut self.streamer {
+            s.reset();
+        }
+        let n = chunks.len();
+        for (p, c) in chunks {
+            self.world.insert_chunk(p, c);
+            self.world.mark_modified(p);
+        }
+        self.reset_history = true;
+        Ok(json!({ "path": path, "chunks": n }))
     }
 
     fn block_id(&self, name: &str) -> Result<BlockId> {
@@ -186,6 +261,9 @@ impl Engine {
                 "chunks": self.world.chunk_count(),
                 "bodies": self.physics.bodies().len(),
                 "entities": self.entities.len(),
+                "streaming": self.streamer.as_ref().map(|s| json!({
+                    "generator": s.generator, "radius": s.radius, "loaded_columns": s.loaded_columns(),
+                })),
                 "chunk_size": cubler_voxel::CHUNK_SIZE,
             }),
             Command::ListBlocks => json!(
@@ -361,6 +439,35 @@ impl Engine {
                 json!({ "settings": s, "render_resolution": render_res })
             }
             Command::RenderFrame => json!(self.render_frame()?),
+            Command::SetStreaming {
+                enabled,
+                generator,
+                radius,
+            } => {
+                if !enabled {
+                    self.streamer = None;
+                } else {
+                    let radius = radius.unwrap_or(8);
+                    if !(1..=64).contains(&radius) {
+                        return Err(Error::InvalidArgument(
+                            "radius must be in 1..=64 chunks".into(),
+                        ));
+                    }
+                    let generator = generator.unwrap_or(cubler_voxel::Generator::Hills { seed: 0 });
+                    match &mut self.streamer {
+                        Some(s) if s.generator == generator => s.radius = radius,
+                        _ => self.streamer = Some(Streamer::new(generator, radius)),
+                    }
+                }
+                self.flush_world_changes();
+                json!({
+                    "enabled": enabled,
+                    "loaded_columns": self.streamer.as_ref().map(|s| s.loaded_columns()),
+                    "chunks": self.world.chunk_count(),
+                })
+            }
+            Command::SaveWorld { name } => self.save_world(&name)?,
+            Command::LoadWorld { name } => self.load_world(&name)?,
             Command::SpawnEntity(spec) => {
                 let id = self.entities.spawn(spec, self.physics.as_mut());
                 self.entities.describe(id, self.physics.as_ref())?
@@ -457,6 +564,57 @@ mod tests {
         e.execute_json(json!({"cmd": "despawn_entity", "id": id}))
             .unwrap();
         assert_eq!(e.execute(Command::ListBodies).unwrap(), json!([]));
+    }
+
+    #[test]
+    fn streaming_follows_camera() {
+        let mut e = Engine::headless();
+        e.execute_json(json!({"cmd": "set_streaming", "enabled": true,
+            "generator": {"kind": "flat", "depth": 4}, "radius": 2}))
+            .unwrap();
+        e.step(5);
+        assert_eq!(e.streamer.as_ref().unwrap().loaded_columns(), 13);
+        e.execute_json(json!({"cmd": "set_camera", "position": [1000.0, 10.0, 0.0]}))
+            .unwrap();
+        e.step(5);
+        assert!(e.world.get_block(IVec3::new(1000, 0, 0)) != BlockId::AIR);
+        assert_eq!(e.world.get_block(IVec3::new(0, 0, 0)), BlockId::AIR);
+    }
+
+    #[test]
+    fn save_and_load_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("cubler-test-{}", std::process::id()));
+        let mut e = Engine::new(EngineConfig {
+            save_dir: dir.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        e.execute_json(json!({"cmd": "generate", "terrain": "hills", "seed": 3, "radius": 20}))
+            .unwrap();
+        e.execute_json(json!({"cmd": "set_block", "pos": [0, 50, 0], "block": "glowstone"}))
+            .unwrap();
+        let saved = e
+            .execute_json(json!({"cmd": "save_world", "name": "test"}))
+            .unwrap();
+        e.execute_json(
+            json!({"cmd": "fill", "min": [-20, -4, -20], "max": [19, 50, 19], "block": "air"}),
+        )
+        .unwrap();
+        e.execute_json(json!({"cmd": "load_world", "name": "test"}))
+            .unwrap();
+        let b = e
+            .execute_json(json!({"cmd": "get_block", "pos": [0, 50, 0]}))
+            .unwrap();
+        assert_eq!(b["block"], "glowstone");
+        assert_eq!(
+            e.world.chunk_count() as u64,
+            saved["chunks"].as_u64().unwrap()
+        );
+        assert!(
+            e.execute_json(json!({"cmd": "save_world", "name": "../escape"}))
+                .is_err()
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
