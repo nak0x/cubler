@@ -107,6 +107,15 @@ pub enum Command {
     },
     /// Render one frame and return its stats.
     RenderFrame,
+    /// Render the world from the camera on the CPU (works without a GPU) and return a PNG.
+    Screenshot {
+        #[serde(default = "default_shot_w")]
+        width: u32,
+        #[serde(default = "default_shot_h")]
+        height: u32,
+        #[serde(default = "default_true")]
+        shadows: bool,
+    },
     /// Keep chunks generated around the camera (`radius` in chunks, default 8).
     SetStreaming {
         enabled: bool,
@@ -168,4 +177,13 @@ fn default_mass() -> f32 {
 }
 fn default_ticks() -> u32 {
     1
+}
+fn default_shot_w() -> u32 {
+    640
+}
+fn default_shot_h() -> u32 {
+    360
+}
+fn default_true() -> bool {
+    true
 }

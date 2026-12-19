@@ -16,6 +16,8 @@ dlss = []
 cubler-core.workspace = true
 cubler-voxel.workspace = true
 glam.workspace = true
+png.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 

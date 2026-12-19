@@ -8,6 +8,7 @@
 //! render) it lives here. Nothing in this crate knows about voxels, GPUs or physics.
 
 pub mod aabb;
+pub mod base64;
 pub mod error;
 pub mod time;
 pub mod transform;

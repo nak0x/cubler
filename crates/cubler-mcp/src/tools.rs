@@ -243,6 +243,22 @@ pub const TOOLS: &[Tool] = &[
         read_only: false,
     },
     Tool {
+        name: "screenshot",
+        description: "Render the world from the current camera (CPU ray caster, no GPU needed) and return a PNG image you can look at. Position the camera first with set_camera.",
+        schema: || {
+            obj(
+                json!({
+                    "width": { "type": "integer", "minimum": 16, "maximum": 2048, "description": "default 640" },
+                    "height": { "type": "integer", "minimum": 16, "maximum": 2048, "description": "default 360" },
+                    "shadows": { "type": "boolean", "description": "default true" },
+                }),
+                &[],
+            )
+        },
+        example: || json!({ "width": 64, "height": 36 }),
+        read_only: true,
+    },
+    Tool {
         name: "set_streaming",
         description: "Enable/disable chunk streaming around the camera. Chunks within `radius` chunks are generated in parallel (budgeted per tick); far ones unload, edited ones are kept.",
         schema: || {

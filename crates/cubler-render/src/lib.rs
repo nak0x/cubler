@@ -23,6 +23,7 @@ pub mod dlss;
 pub mod null;
 #[cfg(feature = "rtx")]
 pub mod rtx;
+pub mod software;
 pub mod upscale;
 
 pub use camera::Camera;

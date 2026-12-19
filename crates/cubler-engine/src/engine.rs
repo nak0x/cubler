@@ -5,7 +5,7 @@ use cubler_core::{
 };
 use cubler_physics::{BodyDesc, PhysicsBackend, PhysicsBackendKind, PhysicsSettings};
 use cubler_render::{
-    Camera, FrameInputs, RenderBackend, RenderBackendKind, RenderSettings, upscale,
+    Camera, FrameInputs, RenderBackend, RenderBackendKind, RenderSettings, software, upscale,
 };
 use cubler_voxel::persist::{load, save};
 use cubler_voxel::{BlockId, BlockRegistry, Streamer, World, mesh_chunk, raycast, terrain};
@@ -464,6 +464,34 @@ impl Engine {
                     "enabled": enabled,
                     "loaded_columns": self.streamer.as_ref().map(|s| s.loaded_columns()),
                     "chunks": self.world.chunk_count(),
+                })
+            }
+            Command::Screenshot {
+                width,
+                height,
+                shadows,
+            } => {
+                if !(16..=2048).contains(&width) || !(16..=2048).contains(&height) {
+                    return Err(Error::InvalidArgument(
+                        "width and height must be in 16..=2048".into(),
+                    ));
+                }
+                self.flush_world_changes();
+                let settings = software::SoftwareSettings {
+                    shadows,
+                    ..Default::default()
+                };
+                let started = std::time::Instant::now();
+                let rgba =
+                    software::render_rgba(&self.world, &self.camera, width, height, &settings);
+                let png = software::encode_png(&rgba, width, height)?;
+                json!({
+                    "width": width,
+                    "height": height,
+                    "renderer": "software",
+                    "camera": self.camera,
+                    "render_ms": started.elapsed().as_secs_f32() * 1000.0,
+                    "png_base64": cubler_core::base64::encode(&png),
                 })
             }
             Command::SaveWorld { name } => self.save_world(&name)?,

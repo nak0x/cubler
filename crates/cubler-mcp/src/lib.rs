@@ -127,7 +127,20 @@ impl McpServer {
     }
 }
 
-fn tool_result(value: Value, is_error: bool) -> Value {
+fn tool_result(mut value: Value, is_error: bool) -> Value {
+    // Images (screenshots) go out as MCP image content so the agent can look at them.
+    let image = value.as_object_mut().and_then(|o| o.remove("png_base64"));
+    if let Some(Value::String(data)) = image {
+        let text = serde_json::to_string(&value).unwrap_or_default();
+        return json!({
+            "content": [
+                { "type": "image", "data": data, "mimeType": "image/png" },
+                { "type": "text", "text": text },
+            ],
+            "structuredContent": value,
+            "isError": is_error,
+        });
+    }
     let text = serde_json::to_string(&value).unwrap_or_default();
     // `structuredContent` must be an object; wrap arrays/scalars.
     let structured = if value.is_object() {
@@ -190,6 +203,16 @@ mod tests {
         let mut s = McpServer::new(Engine::headless());
         let r = call(&mut s, "set_block", json!({"pos": "nope"}));
         assert_eq!(r["isError"], true);
+    }
+
+    #[test]
+    fn screenshot_returns_image_content() {
+        let mut s = McpServer::new(Engine::headless());
+        call(&mut s, "generate", json!({"terrain": "flat", "radius": 16}));
+        let r = call(&mut s, "screenshot", json!({"width": 32, "height": 16}));
+        assert_eq!(r["content"][0]["type"], "image");
+        assert_eq!(r["content"][0]["mimeType"], "image/png");
+        assert!(r["structuredContent"].get("png_base64").is_none());
     }
 
     #[test]
